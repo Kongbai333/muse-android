@@ -73,7 +73,6 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private StudioResults studioResults;
     private boolean multiProfile;
     private AccountTransferUi transferUi;
-    private AppUpdateUi updater;
     private FrameLayout root, body, webFrame;
     private LinearLayout main;
     private AccountSidebar sidebar;
@@ -181,22 +180,6 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             }
             @Override public void beforeTransfer() { syncStudioDraft(); quotas.cancel(); clearFile(); }
             @Override public void imported() { importedAccounts(); }
-            @Override public void notice(String text) { message(text); }
-        });
-        updater = new AppUpdateUi(this, new AppUpdateUi.Host() {
-            @Override public boolean canOffer() {
-                return foreground && ready && !closing && !isFinishing() && !isDestroyed()
-                    && studio.running() == null && !browser.checking() && !browser.transferring() && !transferUi.busy();
-            }
-            @Override public boolean beforeInstall() {
-                if (!canOffer()) { message("请先完成或停止当前任务，再准备安装更新。"); return false; }
-                draftHandler.removeCallbacks(persistComposerHeight);
-                persistComposerHeight.run();
-                syncStudioDraft();
-                studio.flushSessions();
-                quotas.cancel();
-                return true;
-            }
             @Override public void notice(String text) { message(text); }
         });
         if (state != null) {
@@ -743,7 +726,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     private void showWebTools() {
         dismissWebTools();
-        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "全局网页缩放 · 以网页支持为准");
+        browser.pageZoom().refresh();
+        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "网页内容与布局缩放 · 不刷新页面");
         webToolsSheet = sheet;
         LinearLayout controls = ui.row();
         zoomLess = ui.outline("−", () -> browser.pageZoom().step(-1));
@@ -1589,13 +1573,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override public void toggleTheme() {
         if (!ready || closing) return;
         ThemeMode[] modes = ThemeMode.values();
-        String[] labels = new String[modes.length];
-        for (int i = 0; i < modes.length; i++) labels[i] = modes[i].label;
-        MobileUi.dialog(this).setTitle("外观")
-            .setSingleChoiceItems(labels, MobileUi.themeMode(this).ordinal(), (dialog, index) -> {
-                dialog.dismiss();
-                if (index >= 0 && index < modes.length) selectThemeMode(modes[index]);
-            }).setNegativeButton("取消", null).show();
+        selectThemeMode(modes[(MobileUi.themeMode(this).ordinal() + 1) % modes.length]);
     }
 
     private void selectThemeMode(ThemeMode mode) {
@@ -1604,6 +1582,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         persistComposerHeight.run();
         syncStudioDraft();
         studio.flushSessions();
+        sidebar.savePosition();
         themeReopenSidebar = sidebar.isOpen();
         themeShowSessions = sidebar.showingSessions();
         int generation = ++themeGeneration;
@@ -1736,7 +1715,14 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override public void exportAccounts() { if (transferUi != null) transferUi.exportAccounts(); }
     @Override public void importAccounts() { if (transferUi != null) transferUi.importAccounts(); }
     @Override public void importCookieText() { if (transferUi != null) transferUi.importCookieText(); }
-    @Override public void checkForUpdates() { if (updater != null) updater.check(true); }
+    @Override public void openSourceProject() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Kongbai333/muse-android"))
+                .addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            message("未找到可打开 HTTPS 链接的浏览器。");
+        }
+    }
 
     private void importedAccounts() {
         // Imported candidates are already committed; no automatic quota worker runs before this point.
@@ -2069,7 +2055,6 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (!ready) return;
-        if (updater != null && updater.onActivityResult(request, result, data)) return;
         if (transferUi != null && transferUi.onActivityResult(request, result, data)) return;
         if (request == SAVE_MEDIA) {
             File source = exporting == null ? null : studio.media(exporting);
@@ -2204,13 +2189,11 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         foreground = true;
         quotaHandler.removeCallbacks(quotaPulse);
         quotaPulse.run();
-        if (updater != null) updater.resume();
     }
 
     @Override protected void onPause() {
         foreground = false;
         if (sidebar != null) sidebar.savePosition();
-        if (updater != null) updater.pause();
         quotaHandler.removeCallbacks(quotaPulse);
         if (quotas != null) quotas.cancel();
         super.onPause();
@@ -2237,7 +2220,6 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         quotaHandler.removeCallbacksAndMessages(null);
         draftHandler.removeCallbacksAndMessages(null);
         if (generationSheet != null) generationSheet.dismiss();
-        if (updater != null) updater.close();
         if (transferUi != null) transferUi.close();
         dismissAccountMenu();
         clearFile();

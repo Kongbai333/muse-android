@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 
 import static com.muse.workspace.mobile.MobileUi.*;
 
-/** 左侧滑入的会话 / 账号侧栏：下划线分页、高密度账号列表与单行五格导航。 */
+/** 左侧滑入的会话 / 账号侧栏：下划线分页、高密度账号列表与单行四格导航。 */
 final class AccountSidebar extends FrameLayout {
     interface Host extends AccountDeck.Host {
         void sidebarClosed();
@@ -32,7 +32,7 @@ final class AccountSidebar extends FrameLayout {
         void selectStudioSession(StudioSession session);
         void deleteStudioSessions(List<StudioSession> sessions);
         void toggleTheme();
-        void checkForUpdates();
+        void openSourceProject();
         void importAccounts();
         void importCookieText();
         void exportAccounts();
@@ -180,7 +180,7 @@ final class AccountSidebar extends FrameLayout {
         linePosition.setMargins(ui.dp(14), 0, ui.dp(14), 0);
         panel.addView(line, linePosition);
 
-        // 底部导航：五个等宽入口，图标在上、文字在下。
+        // 底部导航：四个等宽入口，图标在上、文字在下。
         navigation = ui.row();
         navigation.setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4));
         panel.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
@@ -539,11 +539,10 @@ final class AccountSidebar extends FrameLayout {
 
         navigation.removeAllViews();
         int proxyCount = proxies.all().size();
-        dock(R.drawable.ic_studio, "工作室", "", studioActive, host::openStudio);
         dock(R.drawable.ic_route, "代理设置", proxyCount == 0 ? "" : String.valueOf(proxyCount), proxyActive, host::openProxyManager);
         dock(MobileUi.themeIcon(getContext()), MobileUi.themeMode(getContext()).label, "", false, host::toggleTheme)
             .setContentDescription("外观，" + MobileUi.themeDescription(getContext()));
-        dock(R.drawable.ic_web_refresh, "检查更新", "", false, host::checkForUpdates);
+        dock(R.drawable.ic_code, "开源项目", "", false, host::openSourceProject);
         dock(R.drawable.ic_transfer, "导入导出", "", false, this::showTransferChoices);
     }
 

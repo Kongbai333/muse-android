@@ -5,45 +5,41 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
+import java.nio.charset.StandardCharsets;
 import java.util.WeakHashMap;
+import org.json.JSONObject;
 
-/** Foreground native viewport scale. Stored intent is never an engine acknowledgement. */
+/** Absolute document layout zoom, attached only to foreground account WebViews. */
 final class WebPageZoom {
     private static final int[] LEVELS = {25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300};
+    // Migrate the old chosen percentage, never a native scale or observed value.
     private static final String KEY = "page-zoom-percent";
     private final SharedPreferences display;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WeakHashMap<WebView, State> pages = new WeakHashMap<>();
     private final Runnable changed;
+    private final String script;
     private WebView active;
-    private int preferenceRevision;
 
     private static final class State {
-        float percent = Float.NaN;
-        int navigation, failedTarget = -1, attemptedTarget = -1, explicitRevision, rollbackTarget;
-        boolean ready, wanted, explicit, retryOnly, restoreOnVisit;
-        long serial;
-        Flight flight;
-        Runnable sampling;
+        int navigation, request;
+        boolean ready, pending;
+        double percent = Double.NaN;
         String message = "";
-    }
-
-    /** One bounded observation window, not an engine completion receipt. */
-    private static final class Flight {
-        final int navigation, target, preferenceRevision, fallback;
-        final long serial;
-        final boolean explicit;
-        Runnable notice;
-        Flight(State state, int target, int revision, int fallback, boolean explicit) {
-            this.navigation = state.navigation; this.serial = ++state.serial;
-            this.target = target; this.preferenceRevision = revision; this.fallback = fallback;
-            this.explicit = explicit;
-        }
+        Runnable timeout;
     }
 
     WebPageZoom(Context context, Runnable changed) {
         display = context.getSharedPreferences("muse-display", Context.MODE_PRIVATE);
         this.changed = changed;
+        String loaded = "";
+        try (var input = context.getAssets().open("page-zoom.js"); var bytes = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            loaded = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        } catch (java.io.IOException ignored) { }
+        script = loaded;
     }
 
     int preferred() {
@@ -53,76 +49,96 @@ final class WebPageZoom {
 
     void prepare(WebView web) {
         pages.put(web, new State());
-        web.getSettings().setSupportZoom(true);
-        web.getSettings().setBuiltInZoomControls(true);
+        // One scale owner. An app upgrade restarts the process, discarding old native zoom.
+        web.getSettings().setSupportZoom(false);
+        web.getSettings().setBuiltInZoomControls(false);
         web.getSettings().setDisplayZoomControls(false);
-        // Keep the pre-feature wideViewport and initialScale defaults, including at 100%.
     }
 
     void activate(WebView web) {
-        if (active != web) pauseSampling(pages.get(active));
+        if (active != web) suspend(active);
         active = web;
-        State state = pages.get(web);
-        if (state != null) {
-            state.wanted |= display.contains(KEY);
-            applyWanted(web, state);
-        }
-        notifyActive(web);
+        refresh();
     }
 
-    void deactivate() { pauseSampling(pages.get(active)); active = null; }
+    void deactivate() { suspend(active); active = null; }
+
+    private void suspend(WebView web) {
+        State state = pages.get(web);
+        if (state == null) return;
+        cancel(state); state.request++;
+        // Parked pages keep their layout but do no observer work until activated again.
+        try { web.evaluateJavascript("(()=>{const z=window.__musePageZoomV1;if(z)z.pause();})()", null); }
+        catch (RuntimeException ignored) { }
+    }
 
     void forget(WebView web) {
-        State state = pages.remove(web);
-        if (state != null) { cancelSampling(state); cancelNotice(state.flight); }
+        suspend(web); pages.remove(web);
         if (active == web) active = null;
     }
 
     void navigation(WebView web) {
         State state = pages.get(web);
         if (state == null) return;
-        cancelSampling(state); cancelNotice(state.flight);
-        state.flight = null; // New document is a new logical observation boundary, not native cancellation.
-        state.navigation++;
-        state.ready = false; state.percent = Float.NaN;
-        state.attemptedTarget = state.failedTarget = -1;
-        state.retryOnly = state.restoreOnVisit = false;
-        state.wanted = display.contains(KEY); state.explicit = false;
-        state.message = "";
+        cancel(state); state.navigation++; state.request++;
+        state.ready = false; state.percent = Double.NaN; state.message = "";
         notifyActive(web);
     }
 
     void ready(WebView web) {
         State state = pages.get(web);
-        if (state == null || state.ready) return;
+        if (state == null) return;
         state.ready = true;
-        // Initial display snapshot. Each actual operation separately recalibrates below.
-        state.percent = read(web);
-        state.wanted |= display.contains(KEY);
-        applyWanted(web, state);
-        notifyActive(web);
+        if (web == active) refresh();
     }
 
-    void scaleChanged(WebView web, float scale) {
+    void refresh() {
+        WebView web = active;
         State state = pages.get(web);
-        if (state == null || !state.ready || !Float.isFinite(scale) || scale <= 0) return;
-        Flight sent = state.flight;
-        state.percent = scale * 100f / density(web);
-        if (sent != null && sent.navigation == state.navigation) {
-            // A different valid value can be a limit or a gesture. End observation either way,
-            // without inferring a hard bound, writing preferences, or repeating the old target.
-            finishObservation(web, state, sent, near(state.percent, sent.target));
-        } else if (state.sampling == null) {
-            if (near(state.percent, preferred())) state.retryOnly = false;
-            state.restoreOnVisit = !state.retryOnly && !near(state.percent, preferred());
-            state.message = state.retryOnly ? "当前比例与设置不同，可重试或复位" : "";
+        if (state == null || !state.ready) { notifyActive(web); return; }
+        cancel(state);
+        final int navigation = state.navigation, request = ++state.request, target = preferred();
+        if (script.isEmpty()) { state.message = "缩放组件不可用"; state.percent = Double.NaN; notifyActive(web); return; }
+        state.pending = true; state.message = "正在应用网页布局";
+        state.timeout = () -> {
+            if (!current(web, state, navigation, request)) return;
+            state.pending = false; state.percent = Double.NaN;
+            state.message = "未收到页面确认，可重试";
+            notifyActive(web);
+        };
+        main.postDelayed(state.timeout, 1500);
+        try {
+            web.evaluateJavascript("(" + script + ")(" + target + ")", result -> {
+                if (!current(web, state, navigation, request)) return;
+                cancel(state);
+                state.percent = Double.NaN; state.message = "页面不支持布局缩放，可重试";
+                try {
+                    JSONObject value = new JSONObject(result == null ? "{}" : result);
+                    double actual = value.optDouble("percent", Double.NaN);
+                    if (value.optBoolean("ok") && Double.isFinite(actual) && Math.abs(actual - target) < .6) {
+                        state.percent = actual; state.message = "";
+                    }
+                } catch (org.json.JSONException ignored) { }
+                notifyActive(web);
+            });
+        } catch (RuntimeException unavailable) {
+            cancel(state); state.percent = Double.NaN; state.message = "页面缩放暂不可用，可重试";
         }
         notifyActive(web);
     }
 
+    private boolean current(WebView web, State state, int navigation, int request) {
+        return active == web && pages.get(web) == state && state.navigation == navigation && state.request == request;
+    }
+
+    private void cancel(State state) {
+        if (state.timeout != null) main.removeCallbacks(state.timeout);
+        state.timeout = null; state.pending = false;
+    }
+
     String label() {
         State state = pages.get(active);
-        return state == null || !Float.isFinite(state.percent) ? "—" : Math.round(state.percent) + "%";
+        return state == null || !Double.isFinite(state.percent) ? "—" : Math.round(state.percent) + "%";
     }
 
     String description() {
@@ -133,23 +149,18 @@ final class WebPageZoom {
 
     boolean enabled(int direction) {
         State state = pages.get(active);
-        if (state == null || !state.ready) return false;
-        // These bounds describe the preference menu, not inferred page/provider limits.
-        // New actions may coalesce during the short observation window, then execute once.
-        return direction == 0 || (direction < 0 ? preferred() > 25 : preferred() < 300);
+        return state != null && state.ready && (direction == 0 || (direction < 0 ? preferred() > 25 : preferred() < 300));
     }
 
     boolean retryAvailable() {
         State state = pages.get(active);
-        return state != null && state.ready && state.flight == null && state.sampling == null
-            && (state.retryOnly || !Float.isFinite(state.percent) || !near(state.percent, preferred()));
+        return state != null && state.ready && !state.pending && (!Double.isFinite(state.percent) || Math.abs(state.percent - preferred()) > .6);
     }
 
-    void retry() { if (enabled(0)) choose(preferred()); }
+    void retry() { if (enabled(0)) refresh(); }
 
     void step(int direction) {
-        State state = pages.get(active);
-        if (state == null || !enabled(direction)) return;
+        if (!enabled(direction)) return;
         int before = preferred(), target = 100;
         if (direction > 0) {
             target = 300;
@@ -158,150 +169,8 @@ final class WebPageZoom {
             target = 25;
             for (int i = LEVELS.length - 1; i >= 0; i--) if (LEVELS[i] < before) { target = LEVELS[i]; break; }
         }
-        choose(target);
+        display.edit().putInt(KEY, target).apply(); refresh();
     }
 
-    private void choose(int target) {
-        State state = pages.get(active);
-        if (state == null || !state.ready) return;
-        int before = preferred();
-        cancelSampling(state);
-        state.explicitRevision = ++preferenceRevision; state.rollbackTarget = before;
-        display.edit().putInt(KEY, target).apply(); // Explicit requested preference, not actual scale.
-        state.wanted = state.explicit = true;
-        applyWanted(active, state);
-        notifyActive(active);
-    }
-
-    private void applyWanted(WebView web, State state) {
-        if (web != active || !state.ready || !state.wanted) return;
-        if (state.flight != null) {
-            state.message = "正在观察网页比例，随后应用新设置";
-            return;
-        }
-        if (state.sampling != null) return;
-        final int target = preferred(), revision = preferenceRevision, navigation = state.navigation;
-        final boolean explicit = state.explicit && state.explicitRevision == revision;
-        final int fallback = state.rollbackTarget;
-        if (!explicit && state.attemptedTarget == target && !state.restoreOnVisit) {
-            state.wanted = state.explicit = false; return;
-        }
-        final long serial = ++state.serial;
-        state.wanted = false; state.restoreOnVisit = false;
-        state.message = "正在读取当前比例";
-        // Two successive UI-thread snapshots, at most three samples. This is practical calibration,
-        // not proof that all renderer/compositor work has completed. Never loop indefinitely.
-        state.sampling = new Runnable() {
-            int count;
-            float previous = Float.NaN;
-            @Override public void run() {
-                if (pages.get(web) != state || state.sampling != this || state.navigation != navigation
-                    || state.serial != serial || web != active) return;
-                if (revision != preferenceRevision) {
-                    state.sampling = null; state.wanted = true; state.explicit = false;
-                    applyWanted(web, state); return;
-                }
-                float current = read(web); count++;
-                if (Float.isFinite(current) && current > 0 && Float.isFinite(previous)
-                    && Math.abs(current - previous) <= .1f) {
-                    state.sampling = null; state.percent = current;
-                    send(web, state, target, revision, fallback, explicit);
-                    return;
-                }
-                previous = current;
-                if (count < 3) main.postDelayed(this, 16);
-                else {
-                    state.sampling = null; state.percent = current; state.explicit = false;
-                    state.attemptedTarget = target; state.retryOnly = true;
-                    state.message = "网页比例尚未稳定，可重试";
-                    notifyActive(web);
-                }
-            }
-        };
-        state.sampling.run();
-    }
-
-    private void send(WebView web, State state, int target, int revision, int fallback, boolean explicit) {
-        state.attemptedTarget = target;
-        state.wanted = state.explicit = false;
-        if (near(state.percent, target)) {
-            state.failedTarget = -1; state.retryOnly = false; state.message = "";
-            notifyActive(web); return;
-        }
-        if (!explicit && state.failedTarget == target) {
-            state.retryOnly = true; state.message = "此网页调整失败，可重试";
-            notifyActive(web); return;
-        }
-        if (explicit) state.failedTarget = -1;
-        // Avoid a relative request when the provider reports this direction unavailable.
-        // This is an advisory snapshot only:
-        // never cache it as a bound or disable the settings controls based on it.
-        if (!canAttempt(web, target > state.percent)) {
-            state.retryOnly = true;
-            state.message = "网页暂未允许此方向，可重试或复位";
-            notifyActive(web); return;
-        }
-        Flight sent = new Flight(state, target, revision, fallback, explicit);
-        state.flight = sent; state.retryOnly = false;
-        state.message = "等待网页响应";
-        sent.notice = () -> {
-            if (pages.get(web) != state || state.flight != sent || state.serial != sent.serial
-                || state.navigation != sent.navigation) return;
-            // Expiry opens explicit retry. It neither proves failure/limits nor changes intent.
-            finishObservation(web, state, sent, false);
-            notifyActive(web);
-        };
-        try {
-            web.zoomBy(Math.max(.01f, Math.min(100f, target / state.percent)));
-            if (state.flight == sent) main.postDelayed(sent.notice, 450);
-        } catch (RuntimeException unsupported) {
-            if (state.flight == sent) { cancelNotice(sent); state.flight = null; }
-            if (sent.explicit && preferenceRevision == sent.preferenceRevision) {
-                display.edit().putInt(KEY, sent.fallback).apply(); preferenceRevision++;
-            }
-            state.wanted = state.explicit = false;
-            state.failedTarget = sent.target;
-            state.retryOnly = true;
-            state.message = "调整失败，可重试或复位";
-        }
-        notifyActive(web);
-    }
-
-    private void finishObservation(WebView web, State state, Flight sent, boolean matched) {
-        if (state.flight != sent || state.navigation != sent.navigation) return;
-        cancelNotice(sent); state.flight = null;
-        state.retryOnly = !matched;
-        state.message = matched ? "" : "尚未确认设置比例，可重试或复位";
-        if (state.wanted && (state.explicit || preferred() != sent.target)) applyWanted(web, state);
-        else state.wanted = state.explicit = false;
-    }
-
-    private void cancelSampling(State state) {
-        if (state.sampling != null) { main.removeCallbacks(state.sampling); state.sampling = null; }
-    }
-
-    private void pauseSampling(State state) {
-        if (state != null && state.sampling != null) { cancelSampling(state); state.wanted = true; }
-    }
-
-    private void cancelNotice(Flight sent) {
-        if (sent != null && sent.notice != null) { main.removeCallbacks(sent.notice); sent.notice = null; }
-    }
     private void notifyActive(WebView web) { if (web == active) changed.run(); }
-    private static boolean near(float actual, int target) { return Math.abs(actual - target) <= .6f; }
-    private static float density(WebView web) { return web.getResources().getDisplayMetrics().density; }
-
-    @SuppressWarnings("deprecation")
-    private static boolean canAttempt(WebView web, boolean increase) {
-        try { return increase ? web.canZoomIn() : web.canZoomOut(); }
-        catch (RuntimeException unavailable) { return true; } // Let the actual operation report failure.
-    }
-
-    @SuppressWarnings("deprecation")
-    private static float read(WebView web) {
-        try {
-            float scale = web.getScale();
-            return Float.isFinite(scale) && scale > 0 ? scale * 100f / density(web) : Float.NaN;
-        } catch (RuntimeException unavailable) { return Float.NaN; }
-    }
 }

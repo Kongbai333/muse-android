@@ -766,10 +766,6 @@ final class MuseWeb {
             host.browserChanged();
         }
 
-        @Override public void onScaleChanged(WebView web, float oldScale, float newScale) {
-            pageZoom.scaleChanged(web, newScale);
-        }
-
         @Override public void onReceivedError(WebView web, WebResourceRequest request, WebResourceError error) {
             if (!request.isForMainFrame() || !request.getUrl().toString().equals(web.getUrl())) return;
             mainStatuses.put(web, -1);
