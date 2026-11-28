@@ -311,6 +311,7 @@ final class MuseWeb {
             if (saved != null) {
                 // 恢复之前被释放的网页：回到原来的页面，保留返回记录。
                 try { restored = view.restoreState(saved) != null; } catch (RuntimeException ignored) { restored = false; }
+                if (restored) pageZoom.restoreBaseline(view, saved);
             }
             if (restored) notice = "";
             else navigate(initialUrl);
@@ -368,6 +369,7 @@ final class MuseWeb {
         if (view == null) return;
         microphone.cancelPending();
         notice = "";
+        pageZoom.newNavigation(view);
         view.loadUrl(url);
     }
 
@@ -376,6 +378,7 @@ final class MuseWeb {
         if (view == null) return;
         microphone.cancelPending();
         notice = "";
+        pageZoom.reload(view);
         view.reload();
     }
 
@@ -384,6 +387,7 @@ final class MuseWeb {
         if (canGoBack()) {
             microphone.cancelPending();
             notice = "";
+            pageZoom.back(view);
             view.goBack();
         }
     }
@@ -443,6 +447,7 @@ final class MuseWeb {
             lastUrls.put(accountId, url);
             android.os.Bundle state = new android.os.Bundle();
             if (page.saveState(state) == null) return;
+            pageZoom.saveBaseline(page, state);
             savedStates.put(accountId, state);
             while (savedStates.size() > SAVED_STATE_LIMIT) {
                 java.util.Iterator<String> eldest = savedStates.keySet().iterator();
@@ -743,12 +748,27 @@ final class MuseWeb {
     }
 
     private final class Client extends RouteClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+            boolean blocked = super.shouldOverrideUrlLoading(web, request);
+            if (!blocked && request.isForMainFrame() && request.hasGesture() && !request.isRedirect()) pageZoom.newNavigation(web);
+            return blocked;
+        }
+
+        @Override public void onScaleChanged(WebView web, float oldScale, float newScale) {
+            pageZoom.scaleChanged(web, newScale);
+        }
+
+        @Override public void onPageCommitVisible(WebView web, String url) {
+            if (url.equals(web.getUrl())) pageZoom.ready(web);
+        }
+
         @Override public void doUpdateVisitedHistory(WebView web, String url, boolean reload) {
+            pageZoom.historyChanged(web, reload);
             if (web == view) host.browserChanged();
         }
 
         @Override public void onPageStarted(WebView web, String url, android.graphics.Bitmap favicon) {
-            pageZoom.navigation(web);
+            pageZoom.navigation(web, url);
             mainStatuses.put(web, 0);
             loginReported.remove(web);
             if (web != view) return;

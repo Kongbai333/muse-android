@@ -81,6 +81,9 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private androidx.appcompat.app.AlertDialog deleteConfirmation;
     private AccountStore.Account deleteTarget;
     private android.widget.PopupWindow accountMenu;
+    private AccountBubble accountBubble;
+    private View webToolbar;
+    private boolean immersive, windowFocused = true;
     private TextView webTitle, webSubtitle, webNotice, studioTitle, studioSubtitle;
     private LinearLayout studioAccount;
     private ImageButton sidebarToggle, webBack, submitButton;
@@ -122,6 +125,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private String referencePickerSession = "", studioReferenceSignature = "";
     private StudioSession pendingComposerSession;
     private int pendingComposerHeight;
+    private int composerRememberedHeightDp = ComposerHeight.DEFAULT_DP;
     private final Runnable persistComposerHeight = () -> {
         if (pendingComposerSession != null && pendingComposerHeight > 0) {
             studio.updateComposerHeight(pendingComposerSession, pendingComposerHeight);
@@ -156,6 +160,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     private void buildInterface(Bundle state) {
         ui = new MobileUi(this);
+        immersive = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("web-immersive", false);
         themeNight = MobileUi.NIGHT;
         proxies = new ProxyStore(this);
         accounts = new AccountStore(this, proxies);
@@ -210,8 +215,12 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         main.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
         sidebar = new AccountSidebar(this, ui, this, proxies);
         root.addView(sidebar, new FrameLayout.LayoutParams(-1, -1));
+        createAccountBubble();
         root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) dismissAccountMenu();
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                dismissAccountMenu();
+                positionAccountBubble();
+            }
         });
         configureInsets(workerHost);
         setContentView(root);
@@ -332,6 +341,42 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         }
     }
 
+    private void createAccountBubble() {
+        if (accountBubble != null) root.removeView(accountBubble);
+        accountBubble = new AccountBubble(this, ui, () -> showAccountMenu(accountBubble), this::dismissAccountMenu);
+        root.addView(accountBubble, new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.LEFT));
+        root.post(this::positionAccountBubble);
+        updateAccountBubble();
+    }
+
+    private void positionAccountBubble() {
+        if (accountBubble != null && root.getWidth() > 0) accountBubble.fit(root, topInset);
+    }
+
+    private void updateAccountBubble() {
+        if (accountBubble == null || accounts == null || quotas == null) return;
+        AccountStore.Account account = current();
+        accountBubble.bind(account, account != null && accounts.usable(account, multiProfile), quotas, immersive);
+        boolean show = foreground && !closing && (windowFocused || accountMenu != null) && videoView == null
+            && (screen == WEB || screen == STUDIO) && sidebar != null && !sidebar.isOpen();
+        accountBubble.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** Only native layout changes: keep the very same WebView, profile, document and form. */
+    private void setWebImmersive(boolean enabled) {
+        immersive = enabled;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("web-immersive", enabled).apply();
+        applyImmersive();
+        updateAccountBubble();
+        root.post(this::positionAccountBubble);
+    }
+
+    private void applyImmersive() {
+        if (webToolbar != null) webToolbar.setVisibility(screen == WEB && immersive ? View.GONE : View.VISIBLE);
+        if (webProgress != null && screen == WEB)
+            webProgress.setVisibility(immersive ? View.GONE : browser.loading() ? View.VISIBLE : View.INVISIBLE);
+    }
+
     private View quotaDot() {
         View dot = new View(this);
         dot.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)));
@@ -344,6 +389,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         AccountStore.Account account = current();
         int tone = AccountChoices.tone(account == null ? null : quotas.value(account.id));
         for (View dot : new View[]{studioQuotaDot, webQuotaDot}) if (dot != null) dot.setBackground(ui.shape(tone, 99, 0));
+        updateAccountBubble();
     }
 
     /** Header long press never falls through to the short tap action. */
@@ -366,13 +412,32 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         root.getLocationInWindow(origin); anchor.getLocationInWindow(trigger);
         android.graphics.Rect visible = new android.graphics.Rect(); root.getWindowVisibleDisplayFrame(visible);
         int width = Math.min(ui.dp(288), root.getWidth() - root.getPaddingLeft() - root.getPaddingRight() - ui.dp(16));
-        int y = Math.max(origin[1] + topInset + ui.dp(4), trigger[1] + anchor.getHeight() + ui.dp(6));
-        int bottom = Math.min(origin[1] + root.getHeight() - root.getPaddingBottom(), visible.bottom);
-        int limit = Math.min(ui.dp(490), bottom - y - ui.dp(8));
-        if (width <= 0 || limit < ui.dp(92)) return;
+        // Window coordinates (PopupWindow) and screen coordinates (visible frame) may differ in multi-window.
+        int[] screenOrigin = new int[2]; root.getLocationOnScreen(screenOrigin);
+        int top = Math.max(origin[1] + topInset, visible.top - screenOrigin[1] + origin[1]) + ui.dp(8);
+        int bottom = Math.min(origin[1] + root.getHeight() - root.getPaddingBottom(),
+            visible.bottom - screenOrigin[1] + origin[1]) - ui.dp(8);
+        int below = bottom - trigger[1] - anchor.getHeight() - ui.dp(6);
+        int above = trigger[1] - ui.dp(6) - top;
+        boolean openBelow = below >= above;
+        int limit = Math.min(ui.dp(490), Math.max(below, above));
+        boolean overlap = limit < ui.dp(210);
+        if (overlap) limit = Math.min(ui.dp(490), bottom - top);
+        if (width <= 0 || limit <= 0) return;
         LinearLayout panel = ui.column();
         panel.setBackground(ui.shape(SURFACE, 20, LINE_STRONG));
         panel.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        TextView immersion = ui.outline(immersive ? "退出沉浸 · 显示网页顶栏" : "进入沉浸 · 隐藏网页顶栏", () -> {
+            dismissAccountMenu();
+            setWebImmersive(!immersive);
+        });
+        immersion.setCompoundDrawablesWithIntrinsicBounds(immersive ? R.drawable.ic_immersive_exit : R.drawable.ic_immersive_enter, 0, 0, 0);
+        androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(immersion, android.content.res.ColorStateList.valueOf(INK));
+        panel.addView(immersion, new LinearLayout.LayoutParams(-1, ui.rowHeight(38)));
+        LinearLayout navigation = ui.row();
+        navigation.addView(ui.outline("侧边栏", () -> { dismissAccountMenu(); openSidebar(); }), new LinearLayout.LayoutParams(0, ui.rowHeight(34), 1));
+        if (screen == WEB) navigation.addView(ui.outline("网页设置", () -> { dismissAccountMenu(); showWebTools(); }), new LinearLayout.LayoutParams(0, ui.rowHeight(34), 1));
+        panel.addView(navigation);
         LinearLayout header = ui.row(); header.setPadding(ui.dp(4), 0, ui.dp(4), 0);
         header.addView(ui.single(ui.text("快速切换账号 " + ordered.size(), 12, TEXT2, true)), new LinearLayout.LayoutParams(0, -2, 1));
         TextView toggle = ui.meta(grid ? "切单列" : "切双列", 10, TEXT2);
@@ -401,7 +466,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         }
         ScrollView scroll = new ScrollView(this); scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
-        int maxList = Math.max(1, limit - ui.rowHeight(34) - ui.rowHeight(26) - ui.dp(8));
+        int maxList = Math.max(ui.rowHeight(40), limit - ui.rowHeight(34) - ui.rowHeight(26)
+            - ui.rowHeight(38) - ui.rowHeight(34) - ui.dp(8));
         scroll.measure(View.MeasureSpec.makeMeasureSpec(width - ui.dp(16), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maxList, View.MeasureSpec.AT_MOST));
         panel.addView(scroll, new LinearLayout.LayoutParams(-1, scroll.getMeasuredHeight()));
@@ -409,13 +475,19 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         TextView footer = ui.single(ui.meta("后台保留 " + parked + " / " + browser.parkCapacity() + " 个网页", 9.5f, MUTED));
         footer.setGravity(Gravity.CENTER_VERTICAL); footer.setPadding(ui.dp(4), 0, ui.dp(4), 0);
         panel.addView(footer, new LinearLayout.LayoutParams(-1, ui.rowHeight(26)));
-        panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST));
-        popup.setHeight(panel.getMeasuredHeight());
+        // On very short keyboard/multi-window layouts, even the controls remain scrollable and reachable.
+        ScrollView viewport = new ScrollView(this);
+        viewport.setFillViewport(false); viewport.addView(panel, new ScrollView.LayoutParams(-1, -2));
+        popup.setContentView(viewport);
+        viewport.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST));
+        popup.setHeight(viewport.getMeasuredHeight());
         popup.setBackgroundDrawable(ui.shape(SURFACE, 20, LINE_STRONG)); popup.setElevation(ui.dp(14));
         popup.setOutsideTouchable(true); popup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED);
-        popup.setOnDismissListener(() -> { if (accountMenu == popup) accountMenu = null; });
+        popup.setOnDismissListener(() -> { if (accountMenu == popup) accountMenu = null; updateAccountBubble(); });
         int left = origin[0] + root.getPaddingLeft() + ui.dp(8);
         int x = Math.max(left, Math.min(trigger[0], origin[0] + root.getWidth() - root.getPaddingRight() - width - ui.dp(8)));
+        int y = overlap ? Math.max(top, Math.min(trigger[1], bottom - popup.getHeight()))
+            : openBelow ? trigger[1] + anchor.getHeight() + ui.dp(6) : trigger[1] - ui.dp(6) - popup.getHeight();
         accountMenu = popup;
         try { popup.showAtLocation(root, Gravity.TOP | Gravity.LEFT, x, y); }
         catch (RuntimeException unavailable) { accountMenu = null; }
@@ -453,6 +525,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             main.setPadding(0, topInset, 0, 0);
             workerHost.setPadding(0, topInset, 0, 0);
             sidebar.setTopInset(topInset);
+            root.post(this::positionAccountBubble);
             if (videoView != null) {
                 FrameLayout.LayoutParams videoLayout = (FrameLayout.LayoutParams) videoView.getLayoutParams();
                 if (videoLayout.topMargin != topInset) {
@@ -491,6 +564,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         main.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         main.setFocusable(false);
         sidebar.open();
+        updateAccountBubble();
         syncCurrentQuota();
     }
 
@@ -498,6 +572,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         main.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         main.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         main.setFocusableInTouchMode(true);
+        updateAccountBubble();
 
         if (!main.isInTouchMode() && sidebarToggle != null) sidebarToggle.requestFocus();
     }
@@ -689,6 +764,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         browser.detach();
         body.removeAllViews();
         webFrame = null;
+        webToolbar = null;
+        webProgress = null;
         studioResults = null;
         studioScroll = null;
         studioTitle = null;
@@ -712,6 +789,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         if (!sidebar.isOpen()) main.requestFocus();
 
         updateQuotaDots();
+        applyImmersive();
     }
 
     private LinearLayout.LayoutParams headerIconSize() { return new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)); }
@@ -727,7 +805,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private void showWebTools() {
         dismissWebTools();
         browser.pageZoom().refresh();
-        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "网页内容与布局缩放 · 不刷新页面");
+        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "原生双指视口缩放 · 不刷新页面");
         webToolsSheet = sheet;
         LinearLayout controls = ui.row();
         zoomLess = ui.outline("−", () -> browser.pageZoom().step(-1));
@@ -742,8 +820,11 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         controls.addView(zoomMore, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(42)));
         sheet.add(controls, 0);
         zoomStatus = ui.text("", 12, MUTED, false); sheet.add(zoomStatus, 12);
-        zoomRetry = ui.outline("重试已设置比例", () -> browser.pageZoom().retry());
+        zoomRetry = ui.outline("重新读取原生比例", () -> browser.pageZoom().retry());
         zoomRetry.setTypeface(zoomValue.getTypeface()); sheet.add(zoomRetry, 8);
+        sheet.add(ui.outline(immersive ? "退出沉浸 · 显示网页顶栏" : "进入沉浸 · 隐藏网页顶栏", () -> {
+            sheet.dismiss(); setWebImmersive(!immersive);
+        }), 16);
         sheet.add(ui.outline("Muse 首页", () -> { sheet.dismiss(); browser.navigate(StudioDraft.HOME); }), 16);
         sheet.action(ui.outline("关闭", sheet::dismiss), true);
         sheet.dialog.setOnDismissListener(ignored -> {
@@ -757,8 +838,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         WebPageZoom zoom = browser.pageZoom();
         zoomValue.setText("当前 " + zoom.label()); zoomValue.setContentDescription("当前网页 " + zoom.label() + "，点按恢复100%");
         zoomStatus.setText(zoom.description());
-        zoomRetry.setText("重试 " + zoom.preferred() + "%");
-        zoomRetry.setContentDescription("重新读取当前比例并重试" + zoom.preferred() + "%，不刷新网页");
+        zoomRetry.setText("重新读取原生比例");
+        zoomRetry.setContentDescription("重新读取原生比例，不刷新网页");
         zoomRetry.setVisibility(zoom.retryAvailable() ? View.VISIBLE : View.GONE);
         View[] buttons = {zoomLess, zoomValue, zoomMore};
         for (int i = 0; i < buttons.length; i++) {
@@ -819,6 +900,9 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         studioScroll.addView(transcript, new ScrollView.LayoutParams(-1, -2));
         screenView.addView(studioScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         screenView.addView(renderStudioComposer(), new LinearLayout.LayoutParams(-1, -2));
+        screenView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) fitStudioComposer();
+        });
         // 停在底部时，新卡片、图片加载和输入框变高都保持显示最新一条；用户往上翻时不打扰。
         studioPinned = true;
         ScrollView scroll = studioScroll;
@@ -855,7 +939,9 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         shell.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(12));
         shell.setElevation(ui.dp(2));
         StudioSession composerSession = studio.currentSession();
-        int initialHeight = composerSession == null ? ComposerHeight.DEFAULT_DP : ComposerHeight.clamp(composerSession.composerHeightDp, viewportDp());
+        composerRememberedHeightDp = composerSession == null ? ComposerHeight.DEFAULT_DP
+            : pendingComposerSession == composerSession && pendingComposerHeight > 0 ? pendingComposerHeight : composerSession.composerHeightDp;
+        int initialHeight = ComposerHeight.clamp(composerRememberedHeightDp, viewportDp());
 
         // 顶部把手：向上拖动拉高输入框，高度按会话记住。
         FrameLayout resizeTarget = new FrameLayout(this);
@@ -904,19 +990,24 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         resizeTarget.setOnTouchListener(new View.OnTouchListener() {
             float startY;
             int startHeight;
+            boolean moved;
             @Override public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN -> {
                         startY = event.getRawY();
+                        moved = false;
                         startHeight = input.getHeight() > 0 ? Math.round(input.getHeight() / ui.dp(1)) : initialHeight;
                         resizeHandle.setBackground(ui.shape(TEXT2, 2, 0));
                         view.setPressed(true);
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE -> {
+                        if (!moved && Math.abs(startY - event.getRawY()) < android.view.ViewConfiguration.get(MainActivity.this).getScaledTouchSlop()) return true;
+                        moved = true;
                         int requested = startHeight + Math.round((startY - event.getRawY()) / ui.dp(1));
                         int height = ComposerHeight.clamp(requested, viewportDp());
-                        setComposerHeight(input, height);
+                        composerRememberedHeightDp = height;
+                        fitStudioComposer();
                         if (composerSession != null) {
                             pendingComposerHeight = height;
                             pendingComposerSession = composerSession;
@@ -926,9 +1017,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
                     case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         view.setPressed(false);
                         resizeHandle.setBackground(ui.shape(LINE_STRONG, 2, 0));
-                        if (composerSession != null) {
-                            pendingComposerHeight = ComposerHeight.clamp(Math.round(input.getHeight() / ui.dp(1)), viewportDp());
-                            pendingComposerSession = composerSession;
+                        if (moved && composerSession != null) {
+                            // Persist only the user's requested height, never an IME/rotation clamp.
                             draftHandler.removeCallbacks(persistComposerHeight);
                             draftHandler.post(persistComposerHeight);
                         }
@@ -990,6 +1080,9 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         actionRow.addView(send, sendSize);
         // Parameters can scroll on narrow screens; both primary actions remain visible.
         ui.block(shell, actionRow, 8);
+        shell.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (shell == studioComposer && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) fitStudioComposer();
+        });
         return shell;
     }
 
@@ -1028,15 +1121,35 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         return Math.max(320, Math.round(pixels / density));
     }
 
-    private void setComposerHeight(EditText input, int heightDp) {
-        int height = ui.dp(ComposerHeight.clamp(heightDp, viewportDp()));
-        input.setMinHeight(height);
-        input.setMaxHeight(height);
-        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) input.getLayoutParams();
-        if (params != null && params.height != height) {
-            params.height = height;
-            input.setLayoutParams(params);
+    /** Display-only cap. Keep the same editor, selection and session preference across resize/IME. */
+    private void fitStudioComposer() {
+        if (screen != STUDIO || studioInput == null || studioComposer == null
+                || !(studioComposer.getParent() instanceof LinearLayout page) || page.getHeight() <= 0) return;
+        int fixed = page.getPaddingTop() + page.getPaddingBottom();
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View child = page.getChildAt(i);
+            if (child != studioComposer && child != studioScroll && child.getVisibility() != View.GONE) fixed += occupiedHeight(child);
         }
+        int controls = studioComposer.getPaddingTop() + studioComposer.getPaddingBottom();
+        for (int i = 0; i < studioComposer.getChildCount(); i++) {
+            View child = studioComposer.getChildAt(i);
+            if (child != studioInput && child.getVisibility() != View.GONE) controls += occupiedHeight(child);
+        }
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) studioInput.getLayoutParams();
+        int maximum = Math.max(0, page.getHeight() - fixed - controls - params.topMargin - params.bottomMargin);
+        int height = Math.min(maximum, ui.dp(ComposerHeight.clamp(composerRememberedHeightDp, viewportDp())));
+        if (params != null && params.height != height) {
+            studioInput.setMinHeight(height);
+            studioInput.setMaxHeight(height);
+            params.height = height;
+            studioInput.setLayoutParams(params);
+        }
+    }
+
+    private static int occupiedHeight(View view) {
+        int height = view.getMeasuredHeight();
+        if (view.getLayoutParams() instanceof ViewGroup.MarginLayoutParams margins) height += margins.topMargin + margins.bottomMargin;
+        return height;
     }
 
     private int referenceCount(StudioSession session) {
@@ -1633,6 +1746,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         sidebar = new AccountSidebar(this, ui, this, proxies);
         sidebar.setTopInset(topInset);
         root.addView(sidebar, sidebarIndex < 0 ? root.getChildCount() : sidebarIndex, sidebarLayout);
+        createAccountBubble();
 
         renderScreen(screen);
 
@@ -1645,6 +1759,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             main.setFocusable(false);
             sidebar.openImmediately();
             sidebar.restoreDetailsFrom(previous);
+            updateAccountBubble();
         } else {
             main.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             main.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
@@ -1930,6 +2045,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         page.setBackgroundColor(BG);
         // 紧凑顶栏：44dp 高，按钮 36dp，地址栏单行（账号名 · 域名 · 代理）。
         LinearLayout bar = ui.compactToolbar();
+        webToolbar = bar;
         bar.addView(sidebarButton(), headerIconSize());
         webBack = ui.compactIconButton(R.drawable.ic_web_back, "返回上一页", INK, browser::back);
         bar.addView(webBack, headerIconSize());
@@ -2004,7 +2120,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         webSubtitle.setText("· " + (host == null ? "muse.ai" : host) + route);
         webBack.setEnabled(browser.canGoBack());
         webBack.setAlpha(browser.canGoBack() ? 1f : 0.45f);
-        webProgress.setVisibility(browser.loading() ? View.VISIBLE : View.INVISIBLE);
+        applyImmersive();
         updateQuotaDots();
         webNotice.setText(browser.notice());
         webNotice.setVisibility(browser.notice().isEmpty() ? View.GONE : View.VISIBLE);
@@ -2135,6 +2251,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         videoView = view; videoCallback = callback;
         videoView.setBackgroundColor(Color.BLACK);
         main.setVisibility(View.GONE);
+        updateAccountBubble();
         FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(-1, -1);
         layout.topMargin = topInset;
         root.addView(videoView, layout);
@@ -2152,6 +2269,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         WebChromeClient.CustomViewCallback callback = videoCallback;
         videoCallback = null;
         if (callback != null) callback.onCustomViewHidden();
+        updateAccountBubble();
+        root.post(this::positionAccountBubble);
 
     }
 
@@ -2162,8 +2281,10 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     @Override public void onBackPressed() {
         if (!ready) { super.onBackPressed(); return; }
+        if (accountMenu != null && accountMenu.isShowing()) { dismissAccountMenu(); return; }
         if (videoView != null) { hideVideo(); return; }
         if (sidebar.isOpen()) { if (!sidebar.finishPickingOnBack()) sidebar.close(true); return; }
+        if (screen == WEB && immersive) { setWebImmersive(false); return; }
         if (screen == WEB && browser.canGoBack()) { browser.back(); return; }
         if (screen != STUDIO) { showScreen(STUDIO); return; }
         super.onBackPressed();
@@ -2187,16 +2308,25 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        updateAccountBubble();
         quotaHandler.removeCallbacks(quotaPulse);
         quotaPulse.run();
     }
 
     @Override protected void onPause() {
         foreground = false;
+        dismissAccountMenu();
+        updateAccountBubble();
         if (sidebar != null) sidebar.savePosition();
         quotaHandler.removeCallbacks(quotaPulse);
         if (quotas != null) quotas.cancel();
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        windowFocused = hasFocus;
+        updateAccountBubble();
     }
 
     @Override protected void onStop() {
