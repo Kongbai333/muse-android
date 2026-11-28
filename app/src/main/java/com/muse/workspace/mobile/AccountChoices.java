@@ -53,14 +53,8 @@ final class AccountChoices {
             new LinearLayout.LayoutParams(ui.dp(faceSize), ui.dp(faceSize)));
         LinearLayout words = ui.column();
         words.setPadding(ui.dp(grid ? 6 : generation ? 10 : 8), 0, ui.dp(4), 0);
-        LinearLayout nameLine = ui.nameRow();
-        nameLine.addView(ui.single(ui.text(account.name, grid ? 11.5f : generation ? 13 : 12.5f, INK, true)),
-            new LinearLayout.LayoutParams(-2, -2));
-        if (generation && !quotas.card(account.id).plan().isEmpty()) {
-            TextView tag = ui.single(ui.meta(quotas.card(account.id).plan().toUpperCase(java.util.Locale.ROOT), 8.5f, MUTED));
-            tag.setMaxWidth(ui.dp(48)); tag.setPadding(ui.dp(4), 0, ui.dp(4), 0); tag.setBackground(ui.shape(Color.TRANSPARENT, 4, LINE_STRONG));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.setMarginStart(ui.dp(6)); nameLine.addView(tag, p);
-        }
+        LinearLayout nameLine = ui.accountName(ui.single(ui.text(account.name, grid ? 11.5f : generation ? 13 : 12.5f, INK, true)),
+            generation ? quotas.card(account.id).plan() : "", 8.5f, MUTED, 4);
         if (parked) {
             View dot = new View(context); dot.setBackground(ui.shape(quotaColor(0d), 99, 0));
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ui.dp(grid ? 4 : 6), ui.dp(grid ? 4 : 6));

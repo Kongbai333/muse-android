@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 final class MuseWeb {
     interface Host {
         void browserChanged();
+        default void pageZoomChanged() { }
         boolean chooseFile(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params);
         void showVideo(View view, WebChromeClient.CustomViewCallback callback);
         void hideVideo();
@@ -35,6 +36,7 @@ final class MuseWeb {
     private final Host host;
     private final WebMicrophone microphone;
     private final ProxyStore proxies;
+    private final WebPageZoom pageZoom;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HashMap<String, String> lastUrls = new HashMap<>();
     // 同一网络路由（同一代理或都用系统网络）下，切走的账号网页先保留在这里，切回来不重新加载。
@@ -74,6 +76,7 @@ final class MuseWeb {
         this.host = host;
         this.microphone = microphone;
         this.proxies = proxies;
+        pageZoom = new WebPageZoom(activity, host::pageZoomChanged);
         parkCapacity = capacityFor(activity);
         settings = activity.getSharedPreferences(MobileUi.PREFS, android.content.Context.MODE_PRIVATE);
     }
@@ -121,6 +124,7 @@ final class MuseWeb {
     boolean isOpen(String accountId) { return view != null && account != null && account.id.equals(accountId); }
 
     WebView view() { return view; }
+    WebPageZoom pageZoom() { return pageZoom; }
     void setWorkerHost(FrameLayout underlay) { workerHost = underlay; }
     String url() { return view == null ? null : view.getUrl(); }
     String notice() { return notice; }
@@ -294,6 +298,7 @@ final class MuseWeb {
             // 切回保留的网页：不重新加载。
             view = kept;
             kept.onResume();
+            pageZoom.activate(kept);
             loading = false;
             notice = "";
             host.browserChanged();
@@ -301,6 +306,7 @@ final class MuseWeb {
         }
         try {
             view = createView(new Client(), true);
+            pageZoom.activate(view);
             boolean restored = false;
             if (saved != null) {
                 // 恢复之前被释放的网页：回到原来的页面，保留返回记录。
@@ -333,7 +339,10 @@ final class MuseWeb {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             settings.setSupportMultipleWindows(false);
             next.setWebViewClient(client);
-            if (foreground) next.setWebChromeClient(new Chrome(next));
+            if (foreground) {
+                pageZoom.prepare(next);
+                next.setWebChromeClient(new Chrome(next));
+            }
             return next;
         } catch (RuntimeException error) {
             next.destroy();
@@ -386,6 +395,7 @@ final class MuseWeb {
 
     /** 同一路由下切走：保留当前网页（暂停），网络路由和代理桥接继续可用。 */
     private void suspendCurrent() {
+        pageZoom.deactivate();
         host.hideVideo();
         if (worker != null) worker.fail("账号环境已关闭，请重试。");
         wantsBrowser = false;
@@ -491,7 +501,8 @@ final class MuseWeb {
     /** 释放全部后台网页（记下页面和返回记录）。 */
     void dropParked() { trimParked(0); }
 
-    private static void destroyQuietly(WebView old) {
+    private void destroyQuietly(WebView old) {
+        pageZoom.forget(old);
         try {
             if (old.getParent() instanceof ViewGroup parent) parent.removeView(old);
             old.stopLoading();
@@ -500,6 +511,7 @@ final class MuseWeb {
     }
 
     void close() {
+        pageZoom.deactivate();
         routeGeneration++;
         Consumer<String> pendingTransfer = transferRoute;
         transferRoute = null;
@@ -521,6 +533,7 @@ final class MuseWeb {
             detach();
             view = null;
             old.stopLoading();
+            pageZoom.forget(old);
             old.destroy();
         }
         closeBridge();
@@ -735,6 +748,7 @@ final class MuseWeb {
         }
 
         @Override public void onPageStarted(WebView web, String url, android.graphics.Bitmap favicon) {
+            pageZoom.navigation(web);
             mainStatuses.put(web, 0);
             loginReported.remove(web);
             if (web != view) return;
@@ -745,10 +759,15 @@ final class MuseWeb {
 
         @Override public void onPageFinished(WebView web, String url) {
             if (!url.equals(web.getUrl())) return;
+            pageZoom.ready(web);
             if (mainStatuses.getOrDefault(web, 0) == 0) mainStatuses.put(web, 200);
             if (web != view) return;
             loading = false;
             host.browserChanged();
+        }
+
+        @Override public void onScaleChanged(WebView web, float oldScale, float newScale) {
+            pageZoom.scaleChanged(web, newScale);
         }
 
         @Override public void onReceivedError(WebView web, WebResourceRequest request, WebResourceError error) {
@@ -770,6 +789,7 @@ final class MuseWeb {
             if (web == view) {
                 detach();
                 view = null;
+                pageZoom.forget(web);
                 web.destroy();
                 wantsBrowser = false;
                 loading = false;

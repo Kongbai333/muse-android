@@ -2,6 +2,7 @@ package com.muse.workspace.mobile;
 
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.view.animation.PathInterpolator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -45,6 +46,10 @@ final class AccountDeck extends FrameLayout {
     private boolean grid, outExpanded, menuWasOpen, detailsWereOpen;
     private int liveY, outY;
     private androidx.appcompat.app.AlertDialog actionMenu, quotaDialog;
+    private final HashMap<String, Float> previousY = new HashMap<>();
+    private ValueAnimator promotion;
+    private boolean promoteAfterLayout;
+    private float quotaFraction = 1f;
 
     AccountDeck(Context context, MobileUi ui, Host host, ProxyStore proxies) {
         super(context);
@@ -70,7 +75,15 @@ final class AccountDeck extends FrameLayout {
     void bind(List<AccountStore.Account> accounts, AccountStore.Account current,
               Predicate<AccountStore.Account> usable, QuotaSync quotas) {
         this.usable = usable; this.quotas = quotas;
-        currentId = current == null ? "" : current.id;
+        String nextId = current == null ? "" : current.id;
+        if (!currentId.equals(nextId)) {
+            previousY.clear();
+            if (!currentId.isEmpty() && isShown() && isLaidOut() && ValueAnimator.areAnimatorsEnabled())
+                for (Card card : order) if (card.getVisibility() == VISIBLE) previousY.put(card.id, card.getY());
+            settlePositions();
+            promoteAfterLayout = !previousY.isEmpty();
+        }
+        currentId = nextId;
         HashSet<String> alive = new HashSet<>();
         int index = 0;
         for (AccountStore.Account account : accounts) {
@@ -111,7 +124,16 @@ final class AccountDeck extends FrameLayout {
         return card.targetY + Math.min(anchor.offset(), Math.max(0, card.getMeasuredHeight() - 1));
     }
     String currentId() { return currentId; }
-    void settlePositions() { }
+    void settlePositions() {
+        promoteAfterLayout = false;
+        if (promotion != null) { promotion.cancel(); promotion = null; }
+        quotaFraction = 1f;
+        for (Card card : cards.values()) {
+            card.setTranslationY(0); card.setScaleX(1); card.setScaleY(1);
+            card.setAlpha(card.sunk() && !card.active ? .65f : 1f);
+            card.quotaFrame(1f);
+        }
+    }
     void restoreDetailsFrom(AccountDeck previous) {
         outExpanded = previous.outExpanded; resort(); requestLayout();
         Card card = cards.get(previous.menuId);
@@ -120,6 +142,7 @@ final class AccountDeck extends FrameLayout {
         else if (previous.menuWasOpen || previous.actionMenu != null && previous.actionMenu.isShowing()) menu(card);
     }
     private void toggleGrid() {
+        settlePositions();
         grid = !grid;
         getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(GRID_KEY, grid).apply();
         for (Card card : cards.values()) card.bind();
@@ -169,7 +192,9 @@ final class AccountDeck extends FrameLayout {
             boolean tiled = grid && !card.sunk();
             int cellWidth = tiled ? (width - gap) / 2 : width;
             int height = ui.rowHeight(card.sunk() ? 34 : tiled ? 46 : 42);
-            card.measure(MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            card.setMinimumHeight(height);
+            card.measure(MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY), free);
+            height = card.getMeasuredHeight();
             card.targetX = tiled ? column * (cellWidth + gap) : 0; card.targetY = y; rowHeight = height;
             if (tiled && column == 0) column = 1;
             else { y += height + (tiled ? gap : ui.dp(2)); column = 0; }
@@ -182,6 +207,55 @@ final class AccountDeck extends FrameLayout {
         outLabel.layout(0, outY, r - l, outY + outLabel.getMeasuredHeight());
         for (Card card : order) if (card.getVisibility() != GONE)
             card.layout(card.targetX, card.targetY, card.targetX + card.getMeasuredWidth(), card.targetY + card.getMeasuredHeight());
+        if (promoteAfterLayout) animatePromotion();
+    }
+
+    private void animatePromotion() {
+        promoteAfterLayout = false;
+        if (!isAttachedToWindow() || !ValueAnimator.areAnimatorsEnabled()) { settlePositions(); return; }
+        Card selected = cards.get(currentId);
+        if (selected == null) return;
+        HashMap<Card, Float> offsets = new HashMap<>();
+        ArrayList<View> neighbors = new ArrayList<>(order);
+        neighbors.add(liveLabel); neighbors.add(outLabel);
+        for (Card card : order) if (card != selected && card.getVisibility() == VISIBLE) {
+            float offset = previousY.getOrDefault(card.id, (float) card.getTop()) - card.getTop();
+            float up = ui.dp(32), down = ui.dp(32);
+            for (View neighbor : neighbors) {
+                if (neighbor == card || neighbor.getVisibility() != VISIBLE
+                    || neighbor.getRight() <= card.getLeft() || neighbor.getLeft() >= card.getRight()) continue;
+                // Each adjacent row gets at most half the gap, so opposing movements cannot
+                // overlap their transformed touch rectangles. Reserve the active card's pop.
+                float reserve = neighbor == selected ? ui.dp(8) : 0;
+                if (neighbor.getBottom() <= card.getTop())
+                    up = Math.min(up, Math.max(0, (card.getTop() - neighbor.getBottom() - reserve) / 2f));
+                if (neighbor.getTop() >= card.getBottom())
+                    down = Math.min(down, Math.max(0, (neighbor.getTop() - card.getBottom() - reserve) / 2f));
+            }
+            offsets.put(card, Math.max(-up, Math.min(down, offset)));
+        }
+        previousY.clear();
+        PathInterpolator ease = new PathInterpolator(.2f, .8f, .2f, 1f);
+        promotion = ValueAnimator.ofFloat(0, 1); promotion.setDuration(500);
+        promotion.setInterpolator(new android.view.animation.LinearInterpolator());
+        java.util.function.Consumer<Float> frame = fraction -> {
+            float move = ease.getInterpolation(Math.min(1f, fraction * 500f / 360f));
+            for (var entry : offsets.entrySet()) entry.getKey().setTranslationY(entry.getValue() * (1f - move));
+            selected.setTranslationY(ui.dp(6) * (1f - move));
+            selected.setAlpha(.72f + .28f * move);
+            float size = move < .55f ? .975f + .037f * move / .55f : 1.012f - .012f * (move - .55f) / .45f;
+            selected.setScaleX(size); selected.setScaleY(size);
+            quotaFraction = 1f - (float) Math.pow(1f - fraction, 3);
+            selected.quotaFrame(quotaFraction);
+        };
+        frame.accept(0f);
+        promotion.addUpdateListener(value -> frame.accept((float) value.getAnimatedValue()));
+        promotion.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (promotion == animation) { frame.accept(1f); promotion = null; }
+            }
+        });
+        promotion.start();
     }
     private void tap(Card card) {
         if (card.active) { host.openAccount(card.account); return; }
@@ -219,6 +293,7 @@ final class AccountDeck extends FrameLayout {
         quotaDialog.setOnDismissListener(ignored -> quotaDialog = null);
     }
     @Override protected void onDetachedFromWindow() {
+        settlePositions();
         menuWasOpen = actionMenu != null && actionMenu.isShowing(); detailsWereOpen = quotaDialog != null && quotaDialog.isShowing();
         if (actionMenu != null) actionMenu.dismiss();
         if (quotaDialog != null) quotaDialog.dismiss();
@@ -230,6 +305,8 @@ final class AccountDeck extends FrameLayout {
         AccountStore.Account account;
         AccountQuota quota;
         AccountFace ring;
+        TextView percentage;
+        View ticks;
         int listIndex, targetX, targetY;
         boolean active, usable, exhausted;
         ObjectAnimator motion;
@@ -240,12 +317,13 @@ final class AccountDeck extends FrameLayout {
         }
         boolean sunk() { return !usable || exhausted; }
         void bind() {
-            removeAllViews(); active = id.equals(currentId); usable = AccountDeck.this.usable.test(account);
+            removeAllViews(); ticks = null; active = id.equals(currentId); usable = AccountDeck.this.usable.test(account);
             AccountCardState saved = quotas.card(id);
             long now = System.currentTimeMillis(); quota = saved.quota(now);
             exhausted = quota != null && quota.currentWeek(now) && quota.used() != null && quota.used() >= 100;
             boolean tiled = grid && !active && !sunk(), out = sunk() && !active;
-            setAlpha(out ? .65f : 1f); setMinimumHeight(active ? ui.rowHeight(124) : 0);
+            if (!active || promotion == null || !promotion.isRunning()) setAlpha(out ? .65f : 1f);
+            setMinimumHeight(active ? ui.rowHeight(124) : 0);
             setPadding(ui.dp(active ? 10 : 8), ui.dp(active ? 10 : 0), ui.dp(active ? 10 : 8), ui.dp(active ? 10 : 0));
             setBackground(ui.touchable(active ? ACTIVE_CARD : tiled ? RAISED : Color.TRANSPARENT, out ? 8 : 12, active ? LINE_STRONG : tiled ? LINE : 0));
             setElevation(active ? ui.dp(1) : 0);
@@ -255,15 +333,8 @@ final class AccountDeck extends FrameLayout {
             head.addView(ring, new LayoutParams(ui.dp(faceSize), ui.dp(faceSize)));
             LinearLayout words = ui.column();
             words.setPadding(ui.dp(active ? 10 : tiled ? 6 : 8), 0, ui.dp(4), 0);
-            LinearLayout names = ui.nameRow();
             TextView name = ui.single(ui.text(account.name, active ? 13.5f : tiled || out ? 12 : 12.5f, out ? MUTED : INK, !out));
-            names.addView(name, new LayoutParams(-2, -2));
-            if (!tiled && !out && !saved.plan().isEmpty()) {
-                TextView tag = ui.single(ui.meta(saved.plan().toUpperCase(Locale.ROOT), active ? 9.5f : 8.5f, active ? TEXT2 : MUTED));
-                tag.setPadding(ui.dp(active ? 6 : 4), ui.dp(1), ui.dp(active ? 6 : 4), ui.dp(1)); tag.setMaxWidth(ui.dp(52));
-                tag.setBackground(ui.shape(Color.TRANSPARENT, 4, LINE_STRONG));
-                LayoutParams p = new LayoutParams(-2, -2); p.setMarginStart(ui.dp(6)); names.addView(tag, p);
-            }
+            LinearLayout names = ui.accountName(name, !tiled && !out ? saved.plan() : "", active ? 9.5f : 8.5f, active ? TEXT2 : MUTED, active ? 6 : 4);
             words.addView(names, new LayoutParams(-1, -2));
             if (!tiled && !out) {
                 ProxyProfile route = proxies.find(account.proxyId());
@@ -276,7 +347,8 @@ final class AccountDeck extends FrameLayout {
             int tone = !usable || quota == null ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used());
             String percent = !usable ? "不可用" : quota == null ? "待同步" : quota.used() == null ? "不限" : exhausted ? "用完" : Math.round(quota.used()) + "%";
             LinearLayout numbers = ui.column(); numbers.setGravity(Gravity.END);
-            numbers.addView(ui.single(ui.metaStrong(percent, active ? 15 : tiled ? 10.5f : out ? 10 : 11.5f, tone)));
+            percentage = ui.single(ui.metaStrong(percent, active ? 15 : tiled ? 10.5f : out ? 10 : 11.5f, tone));
+            numbers.addView(percentage);
             String cached = AccountChoices.cachedLabel(quota, now);
             if (tiled && !cached.isEmpty()) ui.block(numbers, ui.meta(cached, 8, MUTED), 1);
             if (!active && !tiled && !out) {
@@ -295,11 +367,12 @@ final class AccountDeck extends FrameLayout {
                 addView(ui.miniProgress(quota == null ? null : quota.used(), quota != null), p);
             }
             if (active) details(saved, now);
+            if (active && promotion != null && promotion.isRunning()) quotaFrame(quotaFraction);
             setContentDescription(account.name + "，" + percent + "，" + (quota == null ? quotas.state(id) : quota.weekly(now))
                 + (active ? "，当前账号，点按打开网页" : sunk() ? "，不可切换" : "，点按切换") + "，长按查看账号操作");
         }
         private void details(AccountCardState saved, long now) {
-            View ticks = ui.tickBar(); MobileUi.setTicks(ticks, quota == null ? null : quota.used(), quota != null);
+            ticks = ui.tickBar(); MobileUi.setTicks(ticks, quota == null ? null : quota.used(), quota != null);
             LayoutParams tickPos = new LayoutParams(-1, ui.dp(6)); tickPos.topMargin = ui.dp(8); addView(ticks, tickPos);
             LinearLayout info = ui.row();
             String reset = quota == null ? "待同步" : quota.used() == null ? "不限量" : quota.resetLabel(now)
@@ -335,6 +408,13 @@ final class AccountDeck extends FrameLayout {
             LayoutParams countPos = new LayoutParams(-2, -2); countPos.setMarginStart(ui.dp(8)); invitation.addView(count, countPos); ui.block(this, invitation, 6);
             setTooltipText((quota == null ? "待同步" : quota.weekly(now)) + AccountCardLabels.time(saved.observed("usage"))
                 + "\n" + AccountCardLabels.extraSummary(saved) + "\n" + AccountCardLabels.inviteDetails(saved));
+        }
+        void quotaFrame(float fraction) {
+            if (!active || !usable || quota == null || quota.used() == null || percentage == null) return;
+            double value = quota.used() * fraction;
+            percentage.setText(fraction >= 1f && exhausted ? "用完" : Math.round(value) + "%");
+            percentage.setTextColor(quotaColor(value));
+            ring.setProgress(value); MobileUi.setTicks(ticks, value, true);
         }
         void shake() {
             if (!ValueAnimator.areAnimatorsEnabled()) return;

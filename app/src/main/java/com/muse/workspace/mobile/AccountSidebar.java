@@ -52,6 +52,7 @@ final class AccountSidebar extends FrameLayout {
     private AccountDeck.Anchor anchor;
     private int sessionPosition;
     private boolean restoring;
+    private boolean revealPromoted;
     private final Runnable persistScroll = this::savePosition;
     private ValueAnimator transition;
     private float reveal;
@@ -218,9 +219,13 @@ final class AccountSidebar extends FrameLayout {
         super.onLayout(changed, left, top, right, bottom);
         if (isOpen()) {
             if (sessionsShown) sessionScroll.scrollTo(0, sessionPosition);
-            else if (accountCount > 0) {
+            else if (accountCount > 0 && revealPromoted) {
+                revealPromoted = false;
+                anchor = new AccountDeck.Anchor(deck.currentId(), 0, -deck.getTop());
+                accountScroll.scrollTo(0, 0);
+                scheduleSave();
+            } else if (accountCount > 0) {
                 accountScroll.scrollTo(0, deck.getTop() + deck.position(anchor));
-                if (accountScroll.getScrollY() > 0) deck.settlePositions();
                 AccountDeck.Anchor resolved = deck.anchor(accountScroll.getScrollY() - deck.getTop());
                 if (!resolved.equals(anchor)) { anchor = resolved; scheduleSave(); }
             }
@@ -346,6 +351,8 @@ final class AccountSidebar extends FrameLayout {
         this.studioActive = studioActive;
         this.proxyActive = proxyActive;
 
+        boolean switching = current != null && !deck.currentId().isEmpty() && !current.id.equals(deck.currentId());
+        if (switching && isOpen() && !sessionsShown) revealPromoted = true;
         deck.bind(accounts, current, usable, quotas);
         deck.setVisibility(accounts.isEmpty() ? GONE : VISIBLE);
         accountEmpty.setVisibility(accounts.isEmpty() ? VISIBLE : GONE);

@@ -698,6 +698,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     }
 
     private void renderScreen(int next) {
+        dismissWebTools();
         dismissAccountMenu();
         hideVideo();
         hideKeyboard();
@@ -731,6 +732,55 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     }
 
     private LinearLayout.LayoutParams headerIconSize() { return new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)); }
+
+    private MobileUi.Sheet webToolsSheet;
+    private TextView zoomValue, zoomStatus, zoomRetry;
+    private View zoomLess, zoomMore;
+
+    private void dismissWebTools() {
+        if (webToolsSheet != null) webToolsSheet.dismiss();
+    }
+
+    private void showWebTools() {
+        dismissWebTools();
+        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "全局网页缩放 · 以网页支持为准");
+        webToolsSheet = sheet;
+        LinearLayout controls = ui.row();
+        zoomLess = ui.outline("−", () -> browser.pageZoom().step(-1));
+        zoomLess.setContentDescription("缩小网页");
+        zoomValue = ui.outline("当前 " + browser.pageZoom().label(), () -> browser.pageZoom().step(0));
+        zoomValue.setTypeface(ui.meta("", 14, INK).getTypeface());
+        zoomMore = ui.outline("+", () -> browser.pageZoom().step(1));
+        zoomMore.setContentDescription("放大网页");
+        controls.addView(zoomLess, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(42)));
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, ui.dp(42), 1);
+        middle.setMargins(ui.dp(8), 0, ui.dp(8), 0); controls.addView(zoomValue, middle);
+        controls.addView(zoomMore, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(42)));
+        sheet.add(controls, 0);
+        zoomStatus = ui.text("", 12, MUTED, false); sheet.add(zoomStatus, 12);
+        zoomRetry = ui.outline("重试已设置比例", () -> browser.pageZoom().retry());
+        zoomRetry.setTypeface(zoomValue.getTypeface()); sheet.add(zoomRetry, 8);
+        sheet.add(ui.outline("Muse 首页", () -> { sheet.dismiss(); browser.navigate(StudioDraft.HOME); }), 16);
+        sheet.action(ui.outline("关闭", sheet::dismiss), true);
+        sheet.dialog.setOnDismissListener(ignored -> {
+            if (webToolsSheet == sheet) { webToolsSheet = null; zoomValue = zoomStatus = zoomRetry = null; zoomLess = zoomMore = null; }
+        });
+        pageZoomChanged(); sheet.show();
+    }
+
+    @Override public void pageZoomChanged() {
+        if (closing || zoomValue == null) return;
+        WebPageZoom zoom = browser.pageZoom();
+        zoomValue.setText("当前 " + zoom.label()); zoomValue.setContentDescription("当前网页 " + zoom.label() + "，点按恢复100%");
+        zoomStatus.setText(zoom.description());
+        zoomRetry.setText("重试 " + zoom.preferred() + "%");
+        zoomRetry.setContentDescription("重新读取当前比例并重试" + zoom.preferred() + "%，不刷新网页");
+        zoomRetry.setVisibility(zoom.retryAvailable() ? View.VISIBLE : View.GONE);
+        View[] buttons = {zoomLess, zoomValue, zoomMore};
+        for (int i = 0; i < buttons.length; i++) {
+            boolean enabled = zoom.enabled(i - 1); buttons[i].setEnabled(enabled); buttons[i].setAlpha(enabled ? 1f : .4f);
+        }
+    }
 
     private int rootColor() { return screen == STUDIO ? SURFACE : BG; }
 
@@ -1567,6 +1617,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     @Override public void onConfigurationChanged(@androidx.annotation.NonNull android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        dismissWebTools();
         if (!ready) return;
         boolean night = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -1577,6 +1628,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     /** 用新配色重建原生界面；WebView 只是从旧容器挪到新容器，不会重新加载。 */
     private void applyTheme() {
+        dismissWebTools();
         themeApplied = themeGeneration;
         clearMessage();
         if (generationSheet != null) generationSheet.dismiss();
@@ -1913,7 +1965,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         LinearLayout.LayoutParams urlPosition = new LinearLayout.LayoutParams(0, ui.dp(34), 1);
         urlPosition.setMargins(ui.dp(2), 0, ui.dp(2), 0);
         bar.addView(url, urlPosition);
-        bar.addView(ui.compactIconButton(R.drawable.ic_home, "Muse 首页", INK, () -> browser.navigate(StudioDraft.HOME)), headerIconSize());
+        bar.addView(ui.compactIconButton(R.drawable.ic_more_vertical, "网页设置与缩放", INK, this::showWebTools), headerIconSize());
         bar.addView(ui.compactIconButton(R.drawable.ic_web_refresh, "刷新网页", INK, () -> {
             if (browser.view() == null) showScreen(WEB); else browser.reload();
         }), headerIconSize());
@@ -1941,6 +1993,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
     @Override public void browserChanged() {
         if (closing) return;
+        pageZoomChanged();
         AccountStore.Account account = current();
         String url = browser.url();
         if (!openingQuickAccount.isEmpty() && screen == WEB && webFrame != null) {
@@ -2166,6 +2219,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override protected void onStop() {
         if (!ready) { super.onStop(); return; }
         dismissAccountMenu();
+        dismissWebTools();
         clearMessage();
         draftHandler.removeCallbacks(persistComposerHeight);
         persistComposerHeight.run();
@@ -2178,6 +2232,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     @Override protected void onDestroy() {
         if (!ready) { super.onDestroy(); return; }
         closing = true;
+        dismissWebTools();
         clearMessage();
         quotaHandler.removeCallbacksAndMessages(null);
         draftHandler.removeCallbacksAndMessages(null);

@@ -32,6 +32,8 @@ test('header account menu preserves compact layouts, cached state and selection 
   static class AccountFace extends View{AccountFace(Context c,Ui u,AccountStore.Account a,int s,boolean on,boolean usable,AccountQuota q,Object bitmap){minHeight=s;}}
   static class Ui {
    int dp(float n){return Math.round(n);}int rowHeight(int n){return n;}LinearLayout column(){LinearLayout v=new LinearLayout();v.vertical=true;return v;}LinearLayout row(){return new LinearLayout();}LinearLayout nameRow(){return row();}
+   // Native name/badge measurement stays in MobileUi; this boundary retains both labels.
+   LinearLayout accountName(TextView name,String plan,float size,int color,int padding){LinearLayout line=nameRow();line.addView(name,new LinearLayout.LayoutParams(-2,-2));if(!plan.isEmpty()){var p=new LinearLayout.LayoutParams(-2,-2);p.setMarginStart(dp(6));line.addView(meta(plan,size,color),p);}return line;}
    TextView text(String s,float size,int color,boolean bold){return new TextView(s);}TextView meta(String s,float size,int color){return new TextView(s);}TextView metaStrong(String s,float size,int color){return new TextView(s);}TextView single(TextView v){return v;}View iconView(int i,int color,int size){return new View();}Object shape(int a,int b,int c){return new Object();}
    void touch(View v,int a,int b,int c,Runnable action){v.click=action;}void block(LinearLayout p,View v,int top){var lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=top;p.addView(v,lp);}
   }

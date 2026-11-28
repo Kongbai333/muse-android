@@ -234,6 +234,36 @@ final class MobileUi {
         return layout;
     }
 
+    /** Reserve the complete plan first; only unusually wide labels need a second line. */
+    LinearLayout accountName(TextView name, String plan, float size, int color, int padding) {
+        if (plan.isEmpty()) {
+            LinearLayout row = nameRow(); row.addView(name, new LinearLayout.LayoutParams(-2, -2)); return row;
+        }
+        TextView badge = meta(plan, size, color);
+        badge.setPadding(dp(padding), dp(1), dp(padding), dp(1));
+        badge.setBackground(shape(Color.TRANSPARENT, 4, LINE_STRONG));
+        LinearLayout layout = new LinearLayout(context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                    int width = Math.max(1, MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());
+                    int natural = (int) Math.ceil(badge.getPaint().measureText(plan)) + badge.getPaddingLeft() + badge.getPaddingRight();
+                    boolean stacked = natural + dp(6 + 28) > width;
+                    setOrientation(stacked ? VERTICAL : HORIZONTAL);
+                    badge.setMaxWidth(width);
+                    name.setMaxWidth(stacked ? width : Math.max(1, width - natural - dp(6)));
+                    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) badge.getLayoutParams();
+                    p.setMarginStart(stacked ? 0 : dp(6)); p.topMargin = stacked ? dp(2) : 0;
+                    p.resolveLayoutDirection(getLayoutDirection());
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        layout.setGravity(Gravity.CENTER_VERTICAL); layout.setBaselineAligned(false);
+        layout.addView(name, new LinearLayout.LayoutParams(-2, -2));
+        layout.addView(badge, new LinearLayout.LayoutParams(-2, -2));
+        return layout;
+    }
+
     void pad(View view, int horizontal, int vertical) {
         view.setPadding(dp(horizontal), dp(vertical), dp(horizontal), dp(vertical));
     }

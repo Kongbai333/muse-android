@@ -62,6 +62,12 @@ final class AccountFace extends FrameLayout {
         invalidate();
     }
 
+    void setProgress(double used) {
+        tone = quotaColor(used);
+        progress = (float) Math.max(0, Math.min(1, used / 100));
+        invalidate();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         bounds.set(stroke / 2, stroke / 2, getWidth() - stroke / 2, getHeight() - stroke / 2);
