@@ -38,8 +38,9 @@ final class AccountDeck extends FrameLayout {
     private final ProxyStore proxies;
     private final HashMap<String, Card> cards = new HashMap<>();
     private final ArrayList<Card> order = new ArrayList<>();
-    private final LinearLayout liveLabel;
-    private final TextView liveText, spreadToggle, outLabel;
+    private final LinearLayout liveLabel, outLabel;
+    private final TextView liveText, spreadToggle, outText, outToggle;
+    private final View outChevron;
     private QuotaSync quotas;
     private Predicate<AccountStore.Account> usable = account -> true;
     private String currentId = "", menuId = "";
@@ -65,9 +66,17 @@ final class AccountDeck extends FrameLayout {
         ui.touch(spreadToggle, Color.TRANSPARENT, R_SM, 0, this::toggleGrid);
         liveLabel.addView(spreadToggle, new LinearLayout.LayoutParams(-2, -1));
         addView(liveLabel);
-        outLabel = ui.single(ui.meta("", 10, MUTED));
-        outLabel.setGravity(Gravity.CENTER_VERTICAL);
-        outLabel.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+        outLabel = ui.column();
+        View divider = new View(context); divider.setBackgroundColor(LINE);
+        outLabel.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+        LinearLayout outRow = ui.row(); outRow.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+        outText = ui.single(ui.meta("", 10, MUTED)); outRow.addView(outText, new LinearLayout.LayoutParams(0, -2, 1));
+        outToggle = ui.meta("", 10, MUTED); outRow.addView(outToggle);
+        outChevron = ui.iconView(R.drawable.ic_chevron_down, MUTED, 12);
+        LinearLayout.LayoutParams arrowPosition = new LinearLayout.LayoutParams(ui.dp(12), ui.dp(12)); arrowPosition.setMarginStart(ui.dp(4));
+        outRow.addView(outChevron, arrowPosition);
+        LinearLayout.LayoutParams outPosition = new LinearLayout.LayoutParams(-1, ui.rowHeight(30)); outPosition.topMargin = ui.dp(8);
+        outLabel.addView(outRow, outPosition);
         ui.touch(outLabel, Color.TRANSPARENT, 8, 0, () -> { outExpanded = !outExpanded; resort(); requestLayout(); });
         addView(outLabel);
     }
@@ -168,14 +177,15 @@ final class AccountDeck extends FrameLayout {
         spreadToggle.setText(grid ? "切单列" : "切双列");
         spreadToggle.setContentDescription(spreadToggle.getText());
         outLabel.setVisibility(spent.isEmpty() ? GONE : VISIBLE);
-        outLabel.setText("已用完 / 不可用 " + spent.size() + (outExpanded ? "    收起 ⌃" : "    展开 ⌄"));
-        outLabel.setContentDescription(outLabel.getText());
+        outText.setText("已用完 / 不可用 " + spent.size());
+        outToggle.setText(outExpanded ? "收起" : "展开"); outChevron.setRotation(outExpanded ? 180 : 0);
+        outLabel.setContentDescription(outText.getText() + "，" + outToggle.getText());
     }
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec), gap = ui.dp(6), y = 0, column = 0, rowHeight = 0;
         int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-        liveLabel.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.rowHeight(24), MeasureSpec.EXACTLY));
-        outLabel.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.rowHeight(30), MeasureSpec.EXACTLY));
+        liveLabel.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.rowHeight(19), MeasureSpec.EXACTLY));
+        outLabel.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.rowHeight(30) + ui.dp(9), MeasureSpec.EXACTLY));
         boolean liveStarted = false, outStarted = false;
         for (Card card : order) {
             if (card.active) {
@@ -186,7 +196,7 @@ final class AccountDeck extends FrameLayout {
                 if (column != 0) { y += rowHeight + gap; column = 0; }
                 outY = y + ui.dp(10); y = outY + outLabel.getMeasuredHeight(); outStarted = true;
             } else if (!card.sunk() && !liveStarted) {
-                liveY = y + ui.dp(10); y = liveY + liveLabel.getMeasuredHeight(); liveStarted = true;
+                liveY = y + ui.dp(10); y = liveY + liveLabel.getMeasuredHeight() + ui.dp(4); liveStarted = true;
             }
             if (card.getVisibility() == GONE) { card.targetY = outY; continue; }
             boolean tiled = grid && !card.sunk();
@@ -333,7 +343,7 @@ final class AccountDeck extends FrameLayout {
             head.addView(ring, new LayoutParams(ui.dp(faceSize), ui.dp(faceSize)));
             LinearLayout words = ui.column();
             words.setPadding(ui.dp(active ? 10 : tiled ? 6 : 8), 0, ui.dp(4), 0);
-            TextView name = ui.single(ui.text(account.name, active ? 13.5f : tiled || out ? 12 : 12.5f, out ? MUTED : INK, !out));
+            TextView name = ui.single(ui.text(account.name, active ? 13.5f : tiled || out ? 12 : 12.5f, out ? MUTED : INK, active ? SEMIBOLD : out ? REGULAR : MEDIUM));
             LinearLayout names = ui.accountName(name, !tiled && !out ? saved.plan() : "", active ? 9.5f : 8.5f, active ? TEXT2 : MUTED, active ? 6 : 4);
             words.addView(names, new LayoutParams(-1, -2));
             if (!tiled && !out) {
@@ -344,10 +354,10 @@ final class AccountDeck extends FrameLayout {
                 ui.block(words, ui.single(ui.meta(label, active ? 9.5f : 9, MUTED)), 2);
             }
             head.addView(words, new LayoutParams(0, -2, 1));
-            int tone = !usable || quota == null ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used());
+            int tone = !usable || quota == null || exhausted ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used());
             String percent = !usable ? "不可用" : quota == null ? "待同步" : quota.used() == null ? "不限" : exhausted ? "用完" : Math.round(quota.used()) + "%";
             LinearLayout numbers = ui.column(); numbers.setGravity(Gravity.END);
-            percentage = ui.single(ui.metaStrong(percent, active ? 15 : tiled ? 10.5f : out ? 10 : 11.5f, tone));
+            percentage = ui.single(out ? ui.meta(percent, 10, tone) : ui.metaStrong(percent, active ? 15 : tiled ? 10.5f : 11.5f, tone));
             numbers.addView(percentage);
             String cached = AccountChoices.cachedLabel(quota, now);
             if (tiled && !cached.isEmpty()) ui.block(numbers, ui.meta(cached, 8, MUTED), 1);
@@ -380,14 +390,18 @@ final class AccountDeck extends FrameLayout {
             if (quota != null && !quota.currentWeek(now)) reset = "上次 · " + reset;
             info.addView(ui.single(ui.meta(reset, 9.5f, MUTED)), new LayoutParams(0, -2, 1));
             boolean remaining = saved.extraRemaining() != null && saved.extraRemaining() > 0;
-            TextView extra = ui.single(ui.metaStrong(AccountCardLabels.extra(saved), 9.5f, remaining ? INK : MUTED)); extra.setMaxWidth(ui.dp(134));
+            String extraLabel = AccountCardLabels.extra(saved);
+            TextView extra = ui.single(ui.meta(extraLabel, 9.5f, MUTED)); extra.setMaxWidth(ui.dp(134));
+            if (remaining) { String value = extraLabel.substring("额外 ".length()); ui.emphasize(extra, value, MONO_SEMIBOLD); ui.tintPart(extra, value, INK); }
             LayoutParams extraPos = new LayoutParams(-2, -2); extraPos.setMarginStart(ui.dp(8)); info.addView(extra, extraPos); ui.block(this, info, 6);
             View rule = new View(getContext()); rule.setBackgroundColor(LINE);
             LayoutParams rulePos = new LayoutParams(-1, ui.dp(1)); rulePos.topMargin = ui.dp(6); addView(rule, rulePos);
             LinearLayout invitation = ui.row(); String code = saved.inviteCode();
-            TextView invite = ui.single(ui.meta("邀请码 " + (code.isEmpty() ? saved.inviteExhausted() ? "已满" : "待获取" : code), 9.5f, code.isEmpty() ? MUTED : TEXT2));
+            TextView invite = ui.single(ui.meta("邀请码 " + (code.isEmpty() ? saved.inviteExhausted() ? "已满" : "待获取" : code), 9.5f, MUTED));
             invite.setMinHeight(ui.dp(22)); invite.setGravity(Gravity.CENTER_VERTICAL);
             if (!code.isEmpty()) {
+                ui.emphasize(invite, code, MONO_MEDIUM);
+                ui.tintPart(invite, code, INK);
                 ui.touch(invite, Color.TRANSPARENT, 4, 0, () -> {
                     String latest = quotas.card(id).inviteCode(); if (latest.isEmpty()) return;
                     ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class); if (clipboard == null) return;
@@ -404,13 +418,18 @@ final class AccountDeck extends FrameLayout {
                 copy.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             }
             invitation.addView(codeRow, new LayoutParams(0, -2, 1));
-            TextView count = ui.single(ui.meta("邀请 " + AccountCardLabels.inviteCount(saved), 9.5f, TEXT2)); count.setMaxWidth(ui.dp(100));
+            String countValue = AccountCardLabels.inviteCount(saved);
+            TextView count = ui.single(ui.meta("邀请 " + countValue, 9.5f, MUTED)); count.setMaxWidth(ui.dp(100)); ui.tintPart(count, countValue, TEXT2);
             LayoutParams countPos = new LayoutParams(-2, -2); countPos.setMarginStart(ui.dp(8)); invitation.addView(count, countPos); ui.block(this, invitation, 6);
             setTooltipText((quota == null ? "待同步" : quota.weekly(now)) + AccountCardLabels.time(saved.observed("usage"))
                 + "\n" + AccountCardLabels.extraSummary(saved) + "\n" + AccountCardLabels.inviteDetails(saved));
         }
         void quotaFrame(float fraction) {
             if (!active || !usable || quota == null || quota.used() == null || percentage == null) return;
+            if (exhausted) {
+                percentage.setText("用完"); percentage.setTextColor(MUTED);
+                ring.setQuota(quota, usable); MobileUi.setTicks(ticks, quota.used(), true); return;
+            }
             double value = quota.used() * fraction;
             percentage.setText(fraction >= 1f && exhausted ? "用完" : Math.round(value) + "%");
             percentage.setTextColor(quotaColor(value));

@@ -2,7 +2,8 @@
 <resources>
     <!-- 颜色全部来自 muse_* 资源：values 为白天，values-night 为黑夜。 -->
     <style name="MuseBaseTheme" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="fontFamily">@font/inter</item>
         <item name="android:windowLightStatusBar">@bool/muse_light_bars</item>
         <item name="android:statusBarColor">@color/muse_bg</item>
         <item name="android:navigationBarColor">@color/muse_bg</item>

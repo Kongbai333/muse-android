@@ -21,11 +21,14 @@ final class AccountFace extends FrameLayout {
     private final float stroke;
     private float progress;
     private int tone;
+    private final boolean selected;
+    private boolean mutedQuota;
 
     AccountFace(Context context, MobileUi ui, AccountStore.Account account, int size, boolean selected,
                 boolean usable, AccountQuota quota, Bitmap bitmap) {
         super(context);
         this.ui = ui;
+        this.selected = selected;
         setWillNotDraw(false);
         stroke = ui.dp(size >= 30 ? 2.4f : 1.9f);
         paint.setStyle(Paint.Style.STROKE);
@@ -56,14 +59,16 @@ final class AccountFace extends FrameLayout {
     }
 
     void setQuota(AccountQuota quota, boolean usable) {
-        tone = quota == null || !usable ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used());
+        mutedQuota = quota == null || !usable || AccountChoices.exhausted(quota);
+        tone = mutedQuota ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used());
+        initial.setTextColor(selected ? BG : !usable || AccountChoices.exhausted(quota) ? MUTED : INK);
         progress = quota == null || !usable ? 0f : quota.used() == null ? 1f
             : (float) Math.max(0, Math.min(1, quota.used() / 100));
         invalidate();
     }
 
     void setProgress(double used) {
-        tone = quotaColor(used);
+        tone = mutedQuota ? MUTED : quotaColor(used);
         progress = (float) Math.max(0, Math.min(1, used / 100));
         invalidate();
     }

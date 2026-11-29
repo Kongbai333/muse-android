@@ -95,8 +95,7 @@ final class AccountSidebar extends FrameLayout {
 
         LinearLayout heading = ui.row();
         heading.setPadding(ui.dp(20), ui.dp(4), ui.dp(8), 0);
-        TextView name = ui.text("Muse", 20, INK, true);
-        name.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD));
+        TextView name = ui.text("Muse", 20, INK, BOLD);
         heading.addView(name, new LinearLayout.LayoutParams(-2, -2));
         View mark = new View(context);
         mark.setBackground(ui.shape(ACCENT, 2, 0));
@@ -113,12 +112,12 @@ final class AccountSidebar extends FrameLayout {
         LinearLayout tabBar = ui.row();
         tabBar.setPadding(ui.dp(20), ui.dp(2), ui.dp(8), 0);
         LinearLayout sessionColumn = ui.column();
-        sessionTab = ui.text("会话", 14, MUTED, false);
+        sessionTab = ui.text("会话", 13.5f, MUTED, REGULAR);
         sessionLine = new View(context);
         tab(sessionColumn, sessionTab, sessionLine, () -> selectTab(true));
         tabBar.addView(sessionColumn, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout accountColumn = ui.column();
-        accountTab = ui.text("账号", 14, MUTED, false);
+        accountTab = ui.text("账号", 13.5f, MUTED, REGULAR);
         accountLine = new View(context);
         tab(accountColumn, accountTab, accountLine, () -> selectTab(false));
         LinearLayout.LayoutParams accountPosition = new LinearLayout.LayoutParams(-2, -2);
@@ -210,7 +209,7 @@ final class AccountSidebar extends FrameLayout {
 
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int available = MeasureSpec.getSize(widthMeasureSpec);
-        panel.getLayoutParams().width = Math.min(ui.dp(340), Math.max(0, Math.round(available * 0.86f)));
+        panel.getLayoutParams().width = Math.min(ui.dp(340), Math.max(0, Math.round(available * 0.872f)));
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
@@ -565,7 +564,7 @@ final class AccountSidebar extends FrameLayout {
     private void paintTab(TextView label, View underline, boolean on, String name, int count) {
         label.setText(name + "  " + count);
         label.setTextColor(on ? INK : MUTED);
-        label.setTypeface(android.graphics.Typeface.create(on ? "sans-serif-medium" : "sans-serif", android.graphics.Typeface.NORMAL));
+        label.setTypeface(MobileUi.font(on ? SEMIBOLD : REGULAR));
         underline.setBackgroundColor(on ? INK : Color.TRANSPARENT);
         View column = (View) label.getParent();
         column.setSelected(on);

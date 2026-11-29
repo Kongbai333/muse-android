@@ -28,10 +28,22 @@ SOFTWARE.
 
 ## JetBrains Mono
 
-`app/src/main/res/font/jetbrains_mono_regular.ttf` and `jetbrains_mono_medium.ttf` are the
-unmodified Regular and Medium weights of JetBrains Mono, used for metadata such as ratios,
-quota percentages and proxy endpoints: https://github.com/JetBrains/JetBrainsMono
+`app/src/main/res/font/jetbrains_mono_*.ttf` are static instances at weights 400, 500 and
+600 of the official Google Fonts JetBrains Mono 2.211 variable font, used for metadata
+such as ratios, quota percentages and proxy endpoints: https://github.com/google/fonts/tree/main/ofl/jetbrainsmono
+The instancing preserves glyphs and layout tables; family/style metadata identifies each weight.
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
 Licensed under the SIL Open Font License, Version 1.1. The full license text is in
 `LICENSES/JetBrainsMono-OFL-1.1.txt`.
+
+## Inter
+
+`app/src/main/res/font/inter_*.ttf` are static instances at weights 400, 500, 600 and 700
+(optical size 14) of the official Google Fonts Inter 4.001 variable font. They match the
+Latin family and reference weights in the supplied UI design, while Android retains its
+system fallback for Chinese and other unsupported glyphs.
+Source: https://github.com/google/fonts/tree/main/ofl/inter
+
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
+Licensed under the SIL Open Font License, Version 1.1; see `LICENSES/Inter-OFL-1.1.txt`.

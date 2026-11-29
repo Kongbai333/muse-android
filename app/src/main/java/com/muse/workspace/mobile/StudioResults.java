@@ -182,29 +182,24 @@ final class StudioResults {
             image.setVisibility(View.GONE);
             media.addView(image, new FrameLayout.LayoutParams(-1, -1));
 
-            // 显影中：整块暗房底色，底部一团安全灯红光缓慢呼吸；中间等宽字「显影中」、步骤与计时；底边一条进度线。
-            // 白昼主题也保持暗房，和结果出来后的“显影”动画接得上。
+            // Reference hierarchy: a small accent status dot, neutral title, real step/time.
             overlay = new FrameLayout(activity);
             overlay.setBackgroundColor(RAISED);
             glow = new View(activity);
-            android.graphics.drawable.GradientDrawable light = new android.graphics.drawable.GradientDrawable();
-            light.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
-            light.setColors(new int[]{androidx.core.graphics.ColorUtils.setAlphaComponent(ACCENT, 0x5C),
-                androidx.core.graphics.ColorUtils.setAlphaComponent(ACCENT, 0x1A), 0x00000000});
-            light.setGradientCenter(0.5f, 1.12f);
-            light.setGradientRadius(ui.dp(300));
-            glow.setBackground(light);
-            overlay.addView(glow, new FrameLayout.LayoutParams(-1, -1));
+            glow.setBackground(ui.shape(ACCENT, 99, 0));
 
             LinearLayout label = ui.column();
             label.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView title = ui.metaStrong("暗房显影中…", 12.5f, ACCENT);
-            label.addView(title);
+            LinearLayout statusHeading = ui.row(); statusHeading.setGravity(Gravity.CENTER);
+            statusHeading.addView(glow, new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8)));
+            TextView title = ui.text("暗房显影中…", 12.5f, INK, SEMIBOLD);
+            LinearLayout.LayoutParams titlePosition = new LinearLayout.LayoutParams(-2, -2); titlePosition.setMarginStart(ui.dp(8));
+            statusHeading.addView(title, titlePosition); label.addView(statusHeading);
             step = ui.single(ui.meta("", 10, MUTED));
             step.setGravity(Gravity.CENTER);
             step.setMaxWidth(ui.dp(260));
             LinearLayout.LayoutParams stepPosition = new LinearLayout.LayoutParams(-2, -2);
-            stepPosition.topMargin = ui.dp(10);
+            stepPosition.topMargin = ui.dp(8);
             label.addView(step, stepPosition);
             overlay.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
@@ -291,8 +286,8 @@ final class StudioResults {
             if (file != null) addAction(ui.small("保存", 0, false, () -> save.accept(entry)));
             if (file == null) addAction(ui.small("提示词", 0, true, () -> showPrompt(entry)));
             else {
-                View spacer = ui.spacer();
-                actions.addView(spacer);
+                // The outer metadata label already owns the flexible width. A weighted
+                // spacer inside this wrap-content action row consumes the entire line.
                 TextView more = ui.small("", R.drawable.ic_more, true, () -> {
                     String look = entry.video ? "播放视频" : "查看大图";
                     MobileUi.dialog(activity).setItems(new String[]{look, "查看提示词"}, (dialog, which) -> {
@@ -352,7 +347,7 @@ final class StudioResults {
             overlay.setContentDescription("显影中，" + (stepText.isEmpty() ? "" : stepText + "，") + "已用 " + clock);
         }
 
-        /** 安全灯：红光在 55%–100% 之间缓慢呼吸；系统关闭动画时保持常亮。 */
+        /** Small status dot pulses; disabled system animations keep it steady. */
         private void startPulse() {
             if (pulse != null || !ticking || !media.isAttachedToWindow() || !ValueAnimator.areAnimatorsEnabled()) return;
             pulse = ObjectAnimator.ofFloat(glow, View.ALPHA, 1f, 0.55f);
@@ -380,19 +375,19 @@ final class StudioResults {
             FrameLayout badge = new FrameLayout(activity);
             android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
             circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            circle.setColor(0x8C0C0C0E);
+            circle.setColor(0x73000000); circle.setStroke(ui.dp(1), 0x40FFFFFF);
             badge.setBackground(circle);
-            View play = ui.iconView(R.drawable.ic_play, 0xFFFFFFFF, 24);
-            FrameLayout.LayoutParams playPosition = new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER);
+            View play = ui.iconView(R.drawable.ic_play_small, 0xFFFFFFFF, 16);
+            FrameLayout.LayoutParams playPosition = new FrameLayout.LayoutParams(ui.dp(16), ui.dp(16), Gravity.CENTER);
             playPosition.leftMargin = ui.dp(2);
             badge.addView(play, playPosition);
             badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            media.addView(badge, new FrameLayout.LayoutParams(ui.dp(56), ui.dp(56), Gravity.CENTER));
-            TextView duration = ui.figure(String.format(Locale.ROOT, "00:%02d", entry.seconds), 11.5f, 0xFFFFFFFF);
-            duration.setBackground(ui.shape(0x990C0C0E, 6, 0));
-            duration.setPadding(ui.dp(7), ui.dp(3), ui.dp(7), ui.dp(3));
-            FrameLayout.LayoutParams durationPosition = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-            durationPosition.setMargins(0, ui.dp(10), ui.dp(10), 0);
+            media.addView(badge, new FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.CENTER));
+            TextView duration = ui.meta(String.format(Locale.ROOT, "00:%02d", entry.seconds), 9.5f, 0xD9FFFFFF);
+            duration.setBackground(ui.shape(0x66000000, 4, 0));
+            duration.setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2));
+            FrameLayout.LayoutParams durationPosition = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+            durationPosition.setMargins(ui.dp(8), 0, 0, ui.dp(8));
             media.addView(duration, durationPosition);
         }
 

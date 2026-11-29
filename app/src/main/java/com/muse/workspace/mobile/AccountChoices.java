@@ -16,7 +16,7 @@ final class AccountChoices {
     static boolean exhausted(AccountQuota quota) {
         return quota != null && quota.currentWeek(System.currentTimeMillis()) && quota.used() != null && quota.used() >= 100;
     }
-    static int tone(AccountQuota quota) { return quota == null ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used()); }
+    static int tone(AccountQuota quota) { return quota == null || exhausted(quota) ? MUTED : quotaColor(quota.used() == null ? 0d : quota.used()); }
     static String percent(AccountQuota quota) {
         return quota == null ? "待同步" : quota.used() == null ? "不限" : exhausted(quota) ? "用完" : Math.round(quota.used()) + "%";
     }
@@ -53,7 +53,7 @@ final class AccountChoices {
             new LinearLayout.LayoutParams(ui.dp(faceSize), ui.dp(faceSize)));
         LinearLayout words = ui.column();
         words.setPadding(ui.dp(grid ? 6 : generation ? 10 : 8), 0, ui.dp(4), 0);
-        LinearLayout nameLine = ui.accountName(ui.single(ui.text(account.name, grid ? 11.5f : generation ? 13 : 12.5f, INK, true)),
+        LinearLayout nameLine = ui.accountName(ui.single(ui.text(account.name, grid ? 11.5f : generation ? 13 : 12.5f, INK, generation ? SEMIBOLD : MEDIUM)),
             generation ? quotas.card(account.id).plan() : "", 8.5f, MUTED, 4);
         if (parked) {
             View dot = new View(context); dot.setBackground(ui.shape(quotaColor(0d), 99, 0));
@@ -68,19 +68,32 @@ final class AccountChoices {
         String cached = cachedLabel(quota, now);
         String detail = !usable ? "需更新 WebView" : exhausted(quota) ? "本周额度已用完" : grid ? percent(quota)
             : generation ? state + " · " + route : (cached.isEmpty() ? "" : cached + " · ") + route + (parked ? " · 后台保留中" : "");
-        ui.block(words, ui.single(ui.meta(detail, grid ? 9.5f : 9, grid ? tone(quota) : MUTED)), 2);
+        ui.block(words, ui.single(ui.meta(detail, grid || generation ? 9.5f : 9, grid ? tone(quota) : MUTED)), 2);
         // A separate short line keeps both value and cache state visible in narrow grid cells.
         // Fresh rows have precisely the previous two-line layout.
         if (grid && usable && !cached.isEmpty()) ui.block(words, ui.meta(cached, 8, MUTED), 0);
         row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!grid) row.addView(ui.single(ui.metaStrong(usable ? percent(quota) : "不可用", generation ? 11.5f : 11, usable ? tone(quota) : MUTED)));
-        if (selected) {
+        if (!grid) row.addView(ui.single(generation ? ui.metaStrong(usable ? percent(quota) : "不可用", 11.5f, usable ? tone(quota) : MUTED)
+            : ui.metaMedium(usable ? percent(quota) : "不可用", 11, usable ? tone(quota) : MUTED)));
+        if (generation) {
+            android.widget.FrameLayout radio = new android.widget.FrameLayout(context);
+            android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+            ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            ring.setColor(selected ? INK : Color.TRANSPARENT); ring.setStroke(ui.dp(2), selected ? INK : LINE_STRONG);
+            radio.setBackground(ring);
+            if (selected) {
+                View dot = new View(context); dot.setBackground(ui.shape(BG, 99, 0));
+                radio.addView(dot, new android.widget.FrameLayout.LayoutParams(ui.dp(6), ui.dp(6), Gravity.CENTER));
+            }
+            radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)); p.setMarginStart(ui.dp(10)); row.addView(radio, p);
+        } else if (selected && !grid) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); p.setMarginStart(ui.dp(6));
             row.addView(ui.iconView(R.drawable.ic_check, INK, 14), p);
         }
         row.setSelected(selected); row.setAlpha(enabled ? 1 : .4f); row.setEnabled(enabled);
         int fill = selected ? grid ? ACTIVE_CARD : RAISED : grid ? RAISED : Color.TRANSPARENT;
-        int border = generation || grid ? selected ? LINE_STRONG : LINE : 0;
+        int border = generation ? selected ? LINE_STRONG : LINE : grid ? selected ? INK : LINE : 0;
         if (enabled) ui.touch(row, fill, 12, border, action); else row.setBackground(ui.shape(fill, 12, border));
         row.setContentDescription(account.name + "，" + state + "，" + route + (parked ? "，后台保留中" : "")
             + (selected ? "，当前选择" : "") + (enabled ? "" : "，不可选"));

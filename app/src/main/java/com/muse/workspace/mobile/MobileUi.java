@@ -40,10 +40,13 @@ import java.util.function.IntConsumer;
 final class MobileUi {
     static int BG, SURFACE, RAISED, ACTIVE_CARD, LINE, LINE_STRONG, INK, TEXT2, MUTED, ACCENT, ON_ACCENT, ACCENT_SOFT, SCRIM, PROGRESS;
     static final int COMPOSER_ACTION_SIZE = 36;
+    static final int QUICK_SCRIM = 0x42000000; // Reference quick menu black at 26% opacity.
     /** 额度色阶：已用 0 / 45 / 65 / 82 / 95% 五个色标。 */
     static int Q0, Q1, Q2, Q3, Q4;
     /** 元数据等宽字：JetBrains Mono（res/font，SIL OFL 1.1）；读取失败时退回系统等宽字。 */
-    static Typeface MONO, MONO_MEDIUM;
+    static final int REGULAR = 400, MEDIUM = 500, SEMIBOLD = 600, BOLD = 700;
+    static Typeface INTER_REGULAR, INTER_MEDIUM, INTER_SEMIBOLD, INTER_BOLD;
+    static Typeface MONO, MONO_MEDIUM, MONO_SEMIBOLD;
     /** 圆角三档：标签与小控件 / 卡片、图片、按钮 / 托盘、侧栏、弹窗。 */
     static final int R_SM = 6, R_MD = 12, R_LG = 20;
     private static final float[] QUOTA_STOPS = {0f, 45f, 65f, 82f, 95f};
@@ -82,13 +85,21 @@ final class MobileUi {
         Q2 = context.getColor(R.color.muse_quota_2);
         Q3 = context.getColor(R.color.muse_quota_3);
         Q4 = context.getColor(R.color.muse_quota_4);
+        if (INTER_REGULAR == null) {
+            INTER_REGULAR = context.getResources().getFont(R.font.inter_regular);
+            INTER_MEDIUM = context.getResources().getFont(R.font.inter_medium);
+            INTER_SEMIBOLD = context.getResources().getFont(R.font.inter_semibold);
+            INTER_BOLD = context.getResources().getFont(R.font.inter_bold);
+        }
         if (MONO == null) {
             try {
                 MONO = context.getResources().getFont(R.font.jetbrains_mono_regular);
                 MONO_MEDIUM = context.getResources().getFont(R.font.jetbrains_mono_medium);
+                MONO_SEMIBOLD = context.getResources().getFont(R.font.jetbrains_mono_semibold);
             } catch (RuntimeException unavailable) {
                 MONO = Typeface.MONOSPACE;
                 MONO_MEDIUM = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
+                MONO_SEMIBOLD = MONO_MEDIUM;
             }
         }
         NIGHT = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -282,11 +293,65 @@ final class MobileUi {
     }
 
     TextView text(String text, float size, int color, boolean bold) {
+        return text(text, size, color, bold ? SEMIBOLD : REGULAR);
+    }
+
+    /** Explicit reference weights; custom Latin fonts retain Android's CJK fallback. */
+    static Typeface font(int weight) {
+        return weight >= BOLD ? INTER_BOLD : weight >= SEMIBOLD ? INTER_SEMIBOLD : weight >= MEDIUM ? INTER_MEDIUM : INTER_REGULAR;
+    }
+
+    void lineHeight(TextView view, float sp) {
+        int pixels = Math.round(sp * context.getResources().getDisplayMetrics().scaledDensity);
+        androidx.core.widget.TextViewCompat.setLineHeight(view, pixels);
+        view.setMinHeight(pixels);
+    }
+
+    void emphasize(TextView view, String part, Typeface typeface) {
+        int start = view.getText().toString().indexOf(part);
+        if (part.isEmpty() || start < 0) return;
+        android.text.SpannableString text = new android.text.SpannableString(view.getText());
+        text.setSpan(new android.text.style.MetricAffectingSpan() {
+            @Override public void updateDrawState(android.text.TextPaint paint) { paint.setTypeface(typeface); }
+            @Override public void updateMeasureState(android.text.TextPaint paint) { paint.setTypeface(typeface); }
+        }, start, start + part.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        view.setText(text);
+    }
+
+    void tintPart(TextView view, String part, int color) {
+        int start = view.getText().toString().indexOf(part);
+        if (part.isEmpty() || start < 0) return;
+        android.text.SpannableString text = new android.text.SpannableString(view.getText());
+        text.setSpan(new android.text.style.ForegroundColorSpan(color), start, start + part.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        view.setText(text);
+    }
+
+    /** Native top-only border; the rest of the composer remains an unframed surface. */
+    Drawable composerShape() {
+        Drawable line = new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(Canvas canvas) {
+                float half = dp(1) / 2f, radius = dp(R_LG), width = getBounds().width();
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(half, radius);
+                path.arcTo(half, half, radius * 2 - half, radius * 2 - half, 180, 90, false);
+                path.lineTo(width - radius, half);
+                path.arcTo(width - radius * 2 + half, half, width - half, radius * 2 - half, 270, 90, false);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(1)); paint.setColor(LINE); canvas.drawPath(path, paint);
+            }
+            @Override public void setAlpha(int alpha) { }
+            @Override public void setColorFilter(android.graphics.ColorFilter filter) { }
+            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        };
+        return new android.graphics.drawable.LayerDrawable(new Drawable[]{topShape(SURFACE, R_LG), line});
+    }
+
+    TextView text(String text, float size, int color, int weight) {
         TextView view = new MaterialTextView(context);
         view.setText(text);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        view.setTypeface(font(weight));
         view.setIncludeFontPadding(false);
         view.setLineSpacing(dp(3), 1f);
         view.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
@@ -312,6 +377,12 @@ final class MobileUi {
 
     /** 加重的元数据：百分比、协议、角标。 */
     TextView metaStrong(String text, float size, int color) {
+        TextView view = meta(text, size, color);
+        view.setTypeface(MONO_SEMIBOLD);
+        return view;
+    }
+
+    TextView metaMedium(String text, float size, int color) {
         TextView view = meta(text, size, color);
         view.setTypeface(MONO_MEDIUM);
         return view;
@@ -377,7 +448,7 @@ final class MobileUi {
 
     /** 通用按钮。color 为底色，border 为描边（0 表示无）。 */
     TextView button(String label, int color, int foreground, int border, Runnable action) {
-        TextView button = text(label, 14, foreground, true);
+        TextView button = text(label, 14, foreground, MEDIUM);
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(46));
         button.setMinimumHeight(dp(46));
@@ -387,7 +458,9 @@ final class MobileUi {
     }
 
     /** 主按钮：墨色实底。强调色只留给“生成”。 */
-    TextView primary(String label, Runnable action) { return button(label, INK, BG, 0, action); }
+    TextView primary(String label, Runnable action) {
+        TextView button = button(label, INK, BG, 0, action); button.setTypeface(font(SEMIBOLD)); return button;
+    }
 
     TextView outline(String label, Runnable action) { return button(label, Color.TRANSPARENT, INK, LINE_STRONG, action); }
 
@@ -417,6 +490,7 @@ final class MobileUi {
         EditText field = new androidx.appcompat.widget.AppCompatEditText(context);
         field.setSingleLine(true);
         field.setInputType(type);
+        field.setTypeface(font(REGULAR));
         field.setHint(hint);
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
@@ -451,7 +525,7 @@ final class MobileUi {
             int selection = input.getSelectionEnd();
             input.setInputType(InputType.TYPE_CLASS_TEXT | (hidden ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            input.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            input.setTypeface(font(REGULAR));
             if (selection >= 0) input.setSelection(Math.min(selection, input.length()));
             eye.setImageTintList(ColorStateList.valueOf(hidden ? INK : TEXT2));
             eye.setContentDescription(hidden ? "隐藏密码" : "显示密码");
@@ -503,11 +577,8 @@ final class MobileUi {
         String state = busy ? "busy" : ready ? "ready" : "idle";
         if (state.equals(button.getTag())) return;
         button.setTag(state);
-        Drawable glyph = context.getDrawable(busy ? R.drawable.ic_stop : R.drawable.ic_send);
-        if (glyph != null) {
-            android.graphics.drawable.InsetDrawable inset = new android.graphics.drawable.InsetDrawable(glyph, dp(2));
-            button.setImageDrawable(inset);
-        }
+        Drawable glyph = context.getDrawable(busy ? R.drawable.ic_studio_stop : R.drawable.ic_studio_send);
+        button.setImageDrawable(glyph);
         button.setImageTintList(ColorStateList.valueOf(busy ? INK : ON_ACCENT));
         int color = busy ? RAISED : ACCENT;
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(busy ? ripple() : 0x33FFFFFF), shape(color, 23, 0), null));
@@ -589,7 +660,7 @@ final class MobileUi {
                 item.setClickable(true);
                 item.setOnClickListener(v -> { if (position != selected) change.accept(position); });
                 LinearLayout.LayoutParams params = fill ? new LinearLayout.LayoutParams(0, dp(34), 1f)
-                    : new LinearLayout.LayoutParams(-2, dp(30));
+                    : new LinearLayout.LayoutParams(-2, dp(iconOnly ? 28 : 30));
                 view.addView(item, params);
                 items[index] = item;
             }
@@ -601,7 +672,7 @@ final class MobileUi {
                 boolean on = i == index;
                 TextView item = items[i];
                 item.setTextColor(on ? INK : TEXT2);
-                item.setTypeface(Typeface.create(on ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+                item.setTypeface(font(on ? MEDIUM : REGULAR));
                 item.setBackground(on ? shape(BG, 6, 0) : null);
                 item.setSelected(on);
                 Drawable[] drawables = item.getCompoundDrawablesRelative();
@@ -650,7 +721,7 @@ final class MobileUi {
             chevronPosition.setMarginStart(dp(5));
             chip.addView(arrow, chevronPosition);
         } else chip.setPadding(dp(9), 0, dp(9), 0);
-        touch(chip, RAISED, R_SM, 0, action);
+        touch(chip, RAISED, 8, 0, action);
         chip.setTag(text);
         return chip;
     }
@@ -751,11 +822,11 @@ final class MobileUi {
             handle.setBackground(shape(LINE_STRONG, 2, 0));
             grab.addView(handle, new FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER));
             panel.addView(grab, new LinearLayout.LayoutParams(-1, dp(22)));
-            TextView heading = text(title, 18, INK, true);
+            TextView heading = text(title, 17, INK, SEMIBOLD);
             heading.setPadding(dp(2), dp(4), dp(2), 0);
             panel.addView(heading);
             if (subtitle != null && !subtitle.isEmpty()) {
-                TextView sub = text(subtitle, 13, TEXT2, false);
+                TextView sub = text(subtitle, 12, TEXT2, REGULAR);
                 sub.setPadding(dp(2), dp(8), dp(2), 0);
                 panel.addView(sub);
             }
@@ -766,6 +837,7 @@ final class MobileUi {
                     if (parent != null && parent.getRootView().getHeight() > 0) available = Math.min(available, parent.getRootView().getHeight());
                     int limit = Math.round(available * .62f);
                     if (bodyHeightLimit > 0) limit = Math.min(limit, dp(bodyHeightLimit));
+                    limit = Math.max(0, limit - dp(16)); // The persistent heading gap is outside the scroll clip.
                     if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) limit = Math.min(limit, MeasureSpec.getSize(heightMeasureSpec));
                     super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
                 }
@@ -773,9 +845,11 @@ final class MobileUi {
             scroll.setVerticalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             body = column();
-            body.setPadding(0, dp(16), 0, dp(2));
+            body.setPadding(0, 0, 0, dp(2));
             scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-            panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams bodyPosition = new LinearLayout.LayoutParams(-1, -2);
+            bodyPosition.topMargin = dp(16);
+            panel.addView(scroll, bodyPosition);
             actions = row();
             actions.setVisibility(View.GONE);
             LinearLayout.LayoutParams actionPosition = new LinearLayout.LayoutParams(-1, -2);

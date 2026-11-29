@@ -339,6 +339,31 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         if (menu != null && menu.isShowing()) {
             try { menu.dismiss(); } catch (RuntimeException ignored) { }
         }
+        clearAccountMenuBackdrop();
+    }
+
+    private View accountMenuBackdrop, accountMenuHiddenContent;
+    private int accountMenuPreviousAccessibility;
+
+    private void addAccountMenuBackdrop() {
+        clearAccountMenuBackdrop();
+        accountMenuHiddenContent = main;
+        accountMenuPreviousAccessibility = main.getImportantForAccessibility();
+        main.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        View shade = new View(this);
+        shade.setBackgroundColor(MobileUi.QUICK_SCRIM);
+        shade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        shade.setOnClickListener(view -> dismissAccountMenu());
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, -1); p.topMargin = topInset;
+        root.addView(shade, Math.max(0, root.indexOfChild(accountBubble)), p);
+        accountMenuBackdrop = shade;
+    }
+
+    private void clearAccountMenuBackdrop() {
+        if (accountMenuBackdrop != null && accountMenuBackdrop.getParent() instanceof ViewGroup parent) parent.removeView(accountMenuBackdrop);
+        accountMenuBackdrop = null;
+        if (accountMenuHiddenContent != null) accountMenuHiddenContent.setImportantForAccessibility(accountMenuPreviousAccessibility);
+        accountMenuHiddenContent = null;
     }
 
     private void createAccountBubble() {
@@ -350,7 +375,14 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     }
 
     private void positionAccountBubble() {
-        if (accountBubble != null && root.getWidth() > 0) accountBubble.fit(root, topInset);
+        if (accountBubble == null || root.getWidth() <= 0) return;
+        int bottom = root.getHeight() - root.getPaddingBottom();
+        if (screen == STUDIO && studioComposer != null && studioComposer.getHeight() > 0) {
+            int[] composerAt = new int[2], rootAt = new int[2];
+            studioComposer.getLocationInWindow(composerAt); root.getLocationInWindow(rootAt);
+            bottom = Math.min(bottom, composerAt[1] - rootAt[1]);
+        }
+        accountBubble.fit(root, topInset, bottom, screen == STUDIO);
     }
 
     private void updateAccountBubble() {
@@ -425,21 +457,11 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         if (overlap) limit = Math.min(ui.dp(490), bottom - top);
         if (width <= 0 || limit <= 0) return;
         LinearLayout panel = ui.column();
+        ViewCompat.setAccessibilityPaneTitle(panel, "快速切换账号");
         panel.setBackground(ui.shape(SURFACE, 20, LINE_STRONG));
         panel.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
-        TextView immersion = ui.outline(immersive ? "退出沉浸 · 显示网页顶栏" : "进入沉浸 · 隐藏网页顶栏", () -> {
-            dismissAccountMenu();
-            setWebImmersive(!immersive);
-        });
-        immersion.setCompoundDrawablesWithIntrinsicBounds(immersive ? R.drawable.ic_immersive_exit : R.drawable.ic_immersive_enter, 0, 0, 0);
-        androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(immersion, android.content.res.ColorStateList.valueOf(INK));
-        panel.addView(immersion, new LinearLayout.LayoutParams(-1, ui.rowHeight(38)));
-        LinearLayout navigation = ui.row();
-        navigation.addView(ui.outline("侧边栏", () -> { dismissAccountMenu(); openSidebar(); }), new LinearLayout.LayoutParams(0, ui.rowHeight(34), 1));
-        if (screen == WEB) navigation.addView(ui.outline("网页设置", () -> { dismissAccountMenu(); showWebTools(); }), new LinearLayout.LayoutParams(0, ui.rowHeight(34), 1));
-        panel.addView(navigation);
         LinearLayout header = ui.row(); header.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-        header.addView(ui.single(ui.text("快速切换账号 " + ordered.size(), 12, TEXT2, true)), new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(ui.single(ui.text("快速切换账号 " + ordered.size(), 12, TEXT2, MEDIUM)), new LinearLayout.LayoutParams(0, -2, 1));
         TextView toggle = ui.meta(grid ? "切单列" : "切双列", 10, TEXT2);
         toggle.setGravity(Gravity.CENTER); toggle.setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(3));
         ui.touch(toggle, RAISED, 6, 0, () -> {
@@ -466,8 +488,16 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         }
         ScrollView scroll = new ScrollView(this); scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
-        int maxList = Math.max(ui.rowHeight(40), limit - ui.rowHeight(34) - ui.rowHeight(26)
-            - ui.rowHeight(38) - ui.rowHeight(34) - ui.dp(8));
+        // Account content has priority over auxiliary title/statistics in a short IME
+        // window. Keep at least one whole row; the outer scroll is only a last resort
+        // when the entire window is shorter than one account plus the 48dp actions.
+        int rowHeight = ui.rowHeight(grid ? 42 : 40);
+        int reserved = ui.rowHeight(48) + ui.dp(9);
+        boolean showFooter = limit >= reserved + rowHeight + ui.rowHeight(34) + ui.rowHeight(26);
+        boolean showHeader = limit >= reserved + rowHeight + ui.rowHeight(34);
+        header.setVisibility(showHeader ? View.VISIBLE : View.GONE);
+        int maxList = Math.max(rowHeight, limit - reserved - (showHeader ? ui.rowHeight(34) : 0)
+            - (showFooter ? ui.rowHeight(26) : 0));
         scroll.measure(View.MeasureSpec.makeMeasureSpec(width - ui.dp(16), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maxList, View.MeasureSpec.AT_MOST));
         panel.addView(scroll, new LinearLayout.LayoutParams(-1, scroll.getMeasuredHeight()));
@@ -475,22 +505,73 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         TextView footer = ui.single(ui.meta("后台保留 " + parked + " / " + browser.parkCapacity() + " 个网页", 9.5f, MUTED));
         footer.setGravity(Gravity.CENTER_VERTICAL); footer.setPadding(ui.dp(4), 0, ui.dp(4), 0);
         panel.addView(footer, new LinearLayout.LayoutParams(-1, ui.rowHeight(26)));
+        footer.setVisibility(showFooter ? View.VISIBLE : View.GONE);
+        View divider = new View(this); divider.setBackgroundColor(LINE);
+        panel.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+        LinearLayout actions = ui.row();
+        actions.addView(accountMenuAction(R.drawable.ic_sidebar, "侧边栏", this::openSidebar));
+        actions.addView(accountMenuAction(immersive ? R.drawable.ic_immersive_exit : R.drawable.ic_immersive_enter,
+            immersive ? "退出全屏" : "全屏", () -> withCurrentWeb(() -> setWebImmersive(!immersive))));
+        actions.addView(accountMenuAction(R.drawable.ic_page_scale, "比例", () -> withCurrentWeb(this::showWebTools)));
+        actions.addView(accountMenuAction(R.drawable.ic_web_home, "主页", () -> withCurrentWeb(() -> browser.navigate(StudioDraft.HOME))));
+        panel.addView(actions, new LinearLayout.LayoutParams(-1, ui.rowHeight(48)));
         // On very short keyboard/multi-window layouts, even the controls remain scrollable and reachable.
         ScrollView viewport = new ScrollView(this);
+        viewport.setVerticalScrollBarEnabled(false);
         viewport.setFillViewport(false); viewport.addView(panel, new ScrollView.LayoutParams(-1, -2));
         popup.setContentView(viewport);
         viewport.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST));
         popup.setHeight(viewport.getMeasuredHeight());
         popup.setBackgroundDrawable(ui.shape(SURFACE, 20, LINE_STRONG)); popup.setElevation(ui.dp(14));
         popup.setOutsideTouchable(true); popup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED);
-        popup.setOnDismissListener(() -> { if (accountMenu == popup) accountMenu = null; updateAccountBubble(); });
+        popup.setOnDismissListener(() -> {
+            if (accountMenu == popup || accountMenu == null) { accountMenu = null; clearAccountMenuBackdrop(); }
+            updateAccountBubble();
+        });
         int left = origin[0] + root.getPaddingLeft() + ui.dp(8);
         int x = Math.max(left, Math.min(trigger[0], origin[0] + root.getWidth() - root.getPaddingRight() - width - ui.dp(8)));
         int y = overlap ? Math.max(top, Math.min(trigger[1], bottom - popup.getHeight()))
             : openBelow ? trigger[1] + anchor.getHeight() + ui.dp(6) : trigger[1] - ui.dp(6) - popup.getHeight();
         accountMenu = popup;
+        addAccountMenuBackdrop();
         try { popup.showAtLocation(root, Gravity.TOP | Gravity.LEFT, x, y); }
-        catch (RuntimeException unavailable) { accountMenu = null; }
+        catch (RuntimeException unavailable) { accountMenu = null; clearAccountMenuBackdrop(); }
+    }
+
+    private View accountMenuAction(int icon, String label, Runnable action) {
+        LinearLayout cell = ui.column(); cell.setGravity(Gravity.CENTER);
+        cell.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1));
+        ImageView image = new ImageView(this); image.setImageResource(icon); image.setColorFilter(INK);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        cell.addView(image, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
+        TextView text = ui.single(ui.text(label, 10.5f, INK, false)); text.setGravity(Gravity.CENTER);
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams caption = new LinearLayout.LayoutParams(-1, -2); caption.topMargin = ui.dp(3);
+        cell.addView(text, caption); cell.setContentDescription(label);
+        cell.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info); info.setClassName(android.widget.Button.class.getName());
+            }
+        });
+        ui.touch(cell, Color.TRANSPARENT, MobileUi.R_MD, 0, () -> { dismissAccountMenu(); action.run(); });
+        return cell;
+    }
+
+    private Runnable pendingWebAction;
+    private String pendingWebAccount = "";
+
+    /** Open the selected account's existing page; Studio's draft and task remain owned by Studio. */
+    private void withCurrentWeb(Runnable action) {
+        AccountStore.Account account = current();
+        if (account == null || !accounts.usable(account, multiProfile)) { message("当前没有可用的网页账号。"); return; }
+        if (browser.transferring()) { message("账号迁移中，请稍后再试。"); return; }
+        if (studio.running() != null && !studio.accountInUse(account.id)) {
+            message("请等当前任务结束，或先停止生成再打开此账号网页。"); return;
+        }
+        if (screen != WEB) showScreen(WEB);
+        if (browser.view() != null && browser.isOpen(account.id)) action.run();
+        else if (browser.preparing()) { pendingWebAccount = account.id; pendingWebAction = action; }
+        else message("当前网页不可用，请重新打开后再试。");
     }
 
     /** 快速切号：不管当前在哪个页面，都打开所选账号的网页。 */
@@ -790,6 +871,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
 
         updateQuotaDots();
         applyImmersive();
+        root.post(this::positionAccountBubble);
     }
 
     private LinearLayout.LayoutParams headerIconSize() { return new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)); }
@@ -805,13 +887,13 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private void showWebTools() {
         dismissWebTools();
         browser.pageZoom().refresh();
-        MobileUi.Sheet sheet = ui.sheet(this, "网页设置", "原生双指视口缩放 · 不刷新页面");
+        MobileUi.Sheet sheet = ui.sheet(this, "网页比例", "调整页面大小 · 点当前比例恢复 100%");
         webToolsSheet = sheet;
         LinearLayout controls = ui.row();
         zoomLess = ui.outline("−", () -> browser.pageZoom().step(-1));
         zoomLess.setContentDescription("缩小网页");
         zoomValue = ui.outline("当前 " + browser.pageZoom().label(), () -> browser.pageZoom().step(0));
-        zoomValue.setTypeface(ui.meta("", 14, INK).getTypeface());
+        zoomValue.setTypeface(ui.metaMedium("", 14, INK).getTypeface());
         zoomMore = ui.outline("+", () -> browser.pageZoom().step(1));
         zoomMore.setContentDescription("放大网页");
         controls.addView(zoomLess, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(42)));
@@ -822,10 +904,6 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         zoomStatus = ui.text("", 12, MUTED, false); sheet.add(zoomStatus, 12);
         zoomRetry = ui.outline("重新读取原生比例", () -> browser.pageZoom().retry());
         zoomRetry.setTypeface(zoomValue.getTypeface()); sheet.add(zoomRetry, 8);
-        sheet.add(ui.outline(immersive ? "退出沉浸 · 显示网页顶栏" : "进入沉浸 · 隐藏网页顶栏", () -> {
-            sheet.dismiss(); setWebImmersive(!immersive);
-        }), 16);
-        sheet.add(ui.outline("Muse 首页", () -> { sheet.dismiss(); browser.navigate(StudioDraft.HOME); }), 16);
         sheet.action(ui.outline("关闭", sheet::dismiss), true);
         sheet.dialog.setOnDismissListener(ignored -> {
             if (webToolsSheet == sheet) { webToolsSheet = null; zoomValue = zoomStatus = zoomRetry = null; zoomLess = zoomMore = null; }
@@ -854,24 +932,29 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         toolbar.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
         toolbar.addView(sidebarButton(), headerIconSize());
         LinearLayout heading = ui.column();
-        heading.setPadding(ui.dp(6), 0, ui.dp(6), 0);
-        studioTitle = ui.single(ui.text("Muse 工作室", 15, INK, true));
+        heading.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        studioTitle = ui.single(ui.text("Muse 工作室", 15, INK, SEMIBOLD));
+        ui.lineHeight(studioTitle, 18.75f);
         heading.addView(studioTitle);
         LinearLayout sub = ui.row();
         studioQuotaDot = quotaDot(); sub.addView(studioQuotaDot);
         studioSubtitle = ui.single(ui.meta("", 10, MUTED));
-        LinearLayout.LayoutParams subtitlePosition = new LinearLayout.LayoutParams(0, -2, 1);
-        subtitlePosition.setMarginStart(ui.dp(6));
-        sub.addView(studioSubtitle, subtitlePosition);
+        ui.lineHeight(studioSubtitle, 15);
+        LinearLayout labelPair = ui.nameRow(); labelPair.addView(studioSubtitle, new LinearLayout.LayoutParams(-2, -2));
         TextView hint = ui.meta("长按切号", 9, MUTED);
         hint.setPadding(ui.dp(4), 0, ui.dp(4), 0); hint.setBackground(ui.shape(RAISED, 4, 0));
-        sub.addView(hint);
+        hint.setAlpha(.7f); ui.lineHeight(hint, 13.5f);
+        LinearLayout.LayoutParams hintPosition = new LinearLayout.LayoutParams(-2, -2); hintPosition.setMarginStart(ui.dp(6));
+        labelPair.addView(hint, hintPosition);
+        LinearLayout.LayoutParams subtitlePosition = new LinearLayout.LayoutParams(0, -2, 1); subtitlePosition.setMarginStart(ui.dp(6));
+        sub.addView(labelPair, subtitlePosition);
         ui.block(heading, sub, 2);
         heading.setOnClickListener(view -> openSidebar());
         accountTrigger(heading);
         heading.setContentDescription("轻点打开侧边栏，长按快速切换账号");
-        toolbar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        toolbar.addView(ui.compactIconButton(R.drawable.ic_add, "新建会话", INK, this::newStudioSession), headerIconSize());
+        LinearLayout.LayoutParams triggerPosition = new LinearLayout.LayoutParams(0, -2, 1); triggerPosition.setMargins(ui.dp(6), 0, ui.dp(6), 0);
+        toolbar.addView(heading, triggerPosition);
+        toolbar.addView(ui.compactIconButton(R.drawable.ic_studio_add, "新建会话", INK, this::newStudioSession), headerIconSize());
         updateStudioSessionTitle();
         return toolbar;
     }
@@ -892,8 +975,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         studioScroll.setFillViewport(true);
         studioScroll.setVerticalScrollBarEnabled(false);
         LinearLayout transcript = ui.column();
-        // 像聊天一样：内容少时贴在输入框上方，最新的一条在最下面。
-        transcript.setGravity(Gravity.BOTTOM);
+        // Short feeds begin at the top; the existing scroll-follow logic still owns long feeds.
+        transcript.setGravity(Gravity.TOP);
         transcript.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(16));
         studioResults = new StudioResults(this, ui, studio, this::reusePrompt, this::saveMedia, this::appendStarter);
         ui.block(transcript, studioResults.view, 0);
@@ -935,13 +1018,14 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
     private View renderStudioComposer() {
         LinearLayout shell = ui.column();
         studioComposer = shell;
-        shell.setBackground(ui.topShape(SURFACE, R_LG));
+        shell.setBackground(ui.composerShape());
         shell.setPadding(ui.dp(14), 0, ui.dp(14), ui.dp(12));
-        shell.setElevation(ui.dp(2));
+        shell.setElevation(ui.dp(4));
         StudioSession composerSession = studio.currentSession();
         composerRememberedHeightDp = composerSession == null ? ComposerHeight.DEFAULT_DP
             : pendingComposerSession == composerSession && pendingComposerHeight > 0 ? pendingComposerHeight : composerSession.composerHeightDp;
         int initialHeight = ComposerHeight.clamp(composerRememberedHeightDp, viewportDp());
+        int initialHeightPx = composerInputPixels(initialHeight);
 
         // 顶部把手：向上拖动拉高输入框，高度按会话记住。
         FrameLayout resizeTarget = new FrameLayout(this);
@@ -950,7 +1034,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         resizeTarget.setFocusable(true);
         View resizeHandle = new View(this);
         resizeHandle.setBackground(ui.shape(LINE_STRONG, 2, 0));
-        resizeTarget.addView(resizeHandle, new FrameLayout.LayoutParams(ui.dp(38), ui.dp(4), Gravity.CENTER));
+        resizeTarget.addView(resizeHandle, new FrameLayout.LayoutParams(ui.dp(36), ui.dp(4), Gravity.CENTER));
         shell.addView(resizeTarget, new LinearLayout.LayoutParams(-1, ui.dp(20)));
 
         // 参考图缩略图在输入框上方；模式、参考图按钮和参数合并到底部一行。
@@ -964,14 +1048,16 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         input.setTextColor(INK);
         input.setHintTextColor(MUTED);
         input.setTextSize(14);
-        input.setLineSpacing(ui.dp(4), 1f);
+        input.setIncludeFontPadding(false);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setMinHeight(ui.dp(initialHeight));
-        input.setMaxHeight(ui.dp(initialHeight));
+        input.setTypeface(MobileUi.font(REGULAR));
+        ui.lineHeight(input, 22.75f);
+        input.setMinHeight(initialHeightPx);
+        input.setMaxHeight(initialHeightPx);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6000)});
         input.setBackgroundColor(Color.TRANSPARENT);
-        ui.pad(input, 2, 4);
+        ui.pad(input, 0, 0);
         input.setText(prompt);
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -983,8 +1069,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             }
             @Override public void afterTextChanged(Editable value) { }
         });
-        LinearLayout.LayoutParams inputPosition = new LinearLayout.LayoutParams(-1, ui.dp(initialHeight));
-        inputPosition.topMargin = ui.dp(6);
+        LinearLayout.LayoutParams inputPosition = new LinearLayout.LayoutParams(-1, initialHeightPx);
+        inputPosition.topMargin = ui.dp(4);
         shell.addView(input, inputPosition);
 
         resizeTarget.setOnTouchListener(new View.OnTouchListener() {
@@ -996,7 +1082,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
                     case MotionEvent.ACTION_DOWN -> {
                         startY = event.getRawY();
                         moved = false;
-                        startHeight = input.getHeight() > 0 ? Math.round(input.getHeight() / ui.dp(1)) : initialHeight;
+                        startHeight = input.getHeight() > 0 ? Math.round(input.getHeight() / getResources().getDisplayMetrics().density) : initialHeight;
                         resizeHandle.setBackground(ui.shape(TEXT2, 2, 0));
                         view.setPressed(true);
                         return true;
@@ -1004,7 +1090,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
                     case MotionEvent.ACTION_MOVE -> {
                         if (!moved && Math.abs(startY - event.getRawY()) < android.view.ViewConfiguration.get(MainActivity.this).getScaledTouchSlop()) return true;
                         moved = true;
-                        int requested = startHeight + Math.round((startY - event.getRawY()) / ui.dp(1));
+                        int requested = startHeight + Math.round((startY - event.getRawY()) / getResources().getDisplayMetrics().density);
                         int height = ComposerHeight.clamp(requested, viewportDp());
                         composerRememberedHeightDp = height;
                         fitStudioComposer();
@@ -1030,8 +1116,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         });
 
         LinearLayout controls = ui.row();
-        studioReferenceButton = ui.compactIconButton(R.drawable.ic_reference, "添加参考图片", INK, this::pickReference);
-        studioReferenceButton.setBackground(ui.touchable(RAISED, R_SM, 0));
+        studioReferenceButton = ui.compactIconButton(R.drawable.ic_reference_small, "添加参考图片", INK, this::pickReference);
+        studioReferenceButton.setBackground(ui.touchable(RAISED, 8, 0));
         controls.addView(studioReferenceButton, new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
         studioMode = ui.segment(new String[]{"", ""}, new int[]{R.drawable.ic_mode_image, R.drawable.ic_mode_video},
             false, video ? 1 : 0, index -> setStudioMode(index == 1));
@@ -1039,18 +1125,18 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         studioMode.describe(1, "生成视频");
         studioMode.view.setContentDescription(video ? "生成视频" : "生成图片");
         LinearLayout.LayoutParams modePosition = new LinearLayout.LayoutParams(-2, ui.dp(34));
-        modePosition.setMarginStart(ui.dp(5));
+        modePosition.setMarginStart(ui.dp(6));
         controls.addView(studioMode.view, modePosition);
         String[] ratios = video ? VIDEO_RATIOS : IMAGE_RATIOS;
         LinearLayout ratioChip = ui.chip(ui.ratioBox(ratio, 13, TEXT2), prettyRatio(ratio), "画幅比例 · " + prettyRatio(ratio),
             false, () -> chooseRatio(ratios));
         LinearLayout.LayoutParams ratioPosition = new LinearLayout.LayoutParams(-2, ui.dp(34));
-        ratioPosition.setMarginStart(ui.dp(5));
+        ratioPosition.setMarginStart(ui.dp(6));
         controls.addView(ratioChip, ratioPosition);
         if (video) {
             LinearLayout durationChip = ui.chip(null, seconds + "s", "视频时长 · " + seconds + " 秒", false, this::chooseDuration);
             LinearLayout.LayoutParams durationPosition = new LinearLayout.LayoutParams(-2, ui.dp(34));
-            durationPosition.setMarginStart(ui.dp(5));
+            durationPosition.setMarginStart(ui.dp(6));
             controls.addView(durationChip, durationPosition);
         }
         LinearLayout actionRow = ui.row();
@@ -1082,6 +1168,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         ui.block(shell, actionRow, 8);
         shell.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (shell == studioComposer && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) fitStudioComposer();
+            if (shell == studioComposer && (top != oldTop || bottom != oldBottom || right != oldRight)) root.post(this::positionAccountBubble);
         });
         return shell;
     }
@@ -1121,6 +1208,13 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         return Math.max(320, Math.round(pixels / density));
     }
 
+    private int composerInputPixels(int heightDp) {
+        // Round the new 45.5dp design default to integer storage, just like every saved
+        // height. Do not treat a saved value of 46 specially: drag must stay continuous.
+        float scale = getResources().getDisplayMetrics().scaledDensity;
+        return Math.max(ui.dp(heightDp), Math.round(22.75f * scale));
+    }
+
     /** Display-only cap. Keep the same editor, selection and session preference across resize/IME. */
     private void fitStudioComposer() {
         if (screen != STUDIO || studioInput == null || studioComposer == null
@@ -1137,7 +1231,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         }
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) studioInput.getLayoutParams();
         int maximum = Math.max(0, page.getHeight() - fixed - controls - params.topMargin - params.bottomMargin);
-        int height = Math.min(maximum, ui.dp(ComposerHeight.clamp(composerRememberedHeightDp, viewportDp())));
+        int height = Math.min(maximum, composerInputPixels(ComposerHeight.clamp(composerRememberedHeightDp, viewportDp())));
         if (params != null && params.height != height) {
             studioInput.setMinHeight(height);
             studioInput.setMaxHeight(height);
@@ -1372,7 +1466,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             boolean here = running != null && session != null && session.id.equals(running.sessionId);
             studioSubtitle.setText((here ? "生成中" : count == 0 ? "还没有记录" : count + " 条记录") + " · "
                 + (account == null ? "未选择账号" : account.name));
-            studioSubtitle.setTextColor(here ? ACCENT : TEXT2);
+            studioSubtitle.setTextColor(here ? ACCENT : MUTED);
         }
     }
 
@@ -1441,7 +1535,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             tile.setGravity(Gravity.CENTER);
             View box = ui.ratioBox(value, 24, selected ? ACCENT : TEXT2);
             tile.addView(box);
-            TextView label = ui.metaStrong(prettyRatio(value), 12, INK);
+            TextView label = ui.metaMedium(prettyRatio(value), 12, INK);
             label.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams labelPosition = new LinearLayout.LayoutParams(-2, -2);
             labelPosition.topMargin = ui.dp(8);
@@ -1477,7 +1571,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
             });
             choice.setMinimumHeight(ui.rowHeight(48)); choice.setPadding(ui.dp(14), ui.dp(5), ui.dp(14), ui.dp(5));
             LinearLayout words = (LinearLayout) choice.getChildAt(0);
-            TextView duration = (TextView) words.getChildAt(0); duration.setTypeface(MONO_MEDIUM); duration.setTextSize(14);
+            TextView duration = (TextView) words.getChildAt(0); duration.setTypeface(MobileUi.font(SEMIBOLD)); duration.setTextSize(14);
             ((TextView) words.getChildAt(1)).setTextSize(11);
             sheet.add(choice, index == 0 ? 0 : 8);
         }
@@ -1645,7 +1739,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         pill.setClickable(false); pill.setFocusable(false);
         View dot = new View(this); dot.setBackground(ui.shape(ACCENT, 99, 0));
         pill.addView(dot, new LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)));
-        TextView label = ui.text(text, 12, BG, true); label.setMaxLines(3);
+        TextView label = ui.text(text, 12, BG, MEDIUM); label.setMaxLines(3);
         label.setMaxWidth(Math.max(ui.dp(80), root.getWidth() - ui.dp(82)));
         LinearLayout.LayoutParams textPosition = new LinearLayout.LayoutParams(-2, -2); textPosition.setMarginStart(ui.dp(8));
         pill.addView(label, textPosition); messagePill = pill;
@@ -2047,7 +2141,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         LinearLayout bar = ui.compactToolbar();
         webToolbar = bar;
         bar.addView(sidebarButton(), headerIconSize());
-        webBack = ui.compactIconButton(R.drawable.ic_web_back, "返回上一页", INK, browser::back);
+        webBack = ui.compactIconButton(R.drawable.ic_web_back_small, "返回上一页", INK, browser::back);
         bar.addView(webBack, headerIconSize());
         LinearLayout url = ui.row();
         url.setBackground(ui.shape(RAISED, 10, 0));
@@ -2067,8 +2161,8 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         LinearLayout.LayoutParams urlPosition = new LinearLayout.LayoutParams(0, ui.dp(34), 1);
         urlPosition.setMargins(ui.dp(2), 0, ui.dp(2), 0);
         bar.addView(url, urlPosition);
-        bar.addView(ui.compactIconButton(R.drawable.ic_more_vertical, "网页设置与缩放", INK, this::showWebTools), headerIconSize());
-        bar.addView(ui.compactIconButton(R.drawable.ic_web_refresh, "刷新网页", INK, () -> {
+        bar.addView(ui.compactIconButton(R.drawable.ic_more_vertical, "网页比例", INK, this::showWebTools), headerIconSize());
+        bar.addView(ui.compactIconButton(R.drawable.ic_web_refresh_small, "刷新网页", INK, () -> {
             if (browser.view() == null) showScreen(WEB); else browser.reload();
         }), headerIconSize());
         ui.block(page, bar, 0);
@@ -2097,6 +2191,13 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         if (closing) return;
         pageZoomChanged();
         AccountStore.Account account = current();
+        if (pendingWebAction != null) {
+            if (screen != WEB || account == null || !pendingWebAccount.equals(account.id) || !browser.preparing()) {
+                Runnable action = pendingWebAction; pendingWebAction = null;
+                if (screen == WEB && account != null && pendingWebAccount.equals(account.id) && browser.isOpen(account.id)) action.run();
+                pendingWebAccount = "";
+            }
+        }
         String url = browser.url();
         if (!openingQuickAccount.isEmpty() && screen == WEB && webFrame != null) {
             if (account != null && openingQuickAccount.equals(account.id) && browser.isOpen(account.id)) {

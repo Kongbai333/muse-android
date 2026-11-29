@@ -38,8 +38,15 @@ final class ProxyManagerPage extends LinearLayout {
         TextView tag = ui.meta("HUB", 10, TEXT2); tag.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)); tag.setBackground(ui.shape(RAISED, 4, 0)); heading.addView(tag);
         routing.addView(heading);
         ui.block(routing, ui.text(hub ? "不同代理的账号可同时在线，切换不重新加载网页。建议定期检测出口，确认每个账号只走自己的代理。" : routeState, 12, TEXT2, false), 10);
-        TextView check = ui.primary("检测各账号代理出口", host::check);
-        check.setTextSize(13); check.setMinHeight(ui.dp(40)); check.setMinimumHeight(ui.dp(40));
+        LinearLayout check = new LinearLayout(context) {
+            @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
+        };
+        check.setOrientation(HORIZONTAL); check.setGravity(Gravity.CENTER); check.setMinimumHeight(ui.dp(40));
+        View shield = ui.iconView(R.drawable.ic_route_shield, BG, 14); shield.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        check.addView(shield);
+        TextView checkLabel = ui.text("检测各账号代理出口", 13, BG, SEMIBOLD); checkLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LayoutParams labelPosition = new LayoutParams(-2, -2); labelPosition.setMarginStart(ui.dp(6)); check.addView(checkLabel, labelPosition);
+        check.setContentDescription("检测各账号代理出口"); ui.touch(check, INK, 12, 0, host::check);
         ui.block(routing, check, 10); ui.block(this, routing, 0);
         if (profiles.isEmpty()) {
             LinearLayout empty = ui.column();
@@ -59,7 +66,7 @@ final class ProxyManagerPage extends LinearLayout {
 
     static TextView protocolTag(MobileUi ui, String scheme) {
         TextView protocol = ui.text(scheme.toUpperCase(java.util.Locale.ROOT), 10.5f, INK, true);
-        protocol.setTypeface(MobileUi.MONO_MEDIUM);
+        protocol.setTypeface(MobileUi.MONO_SEMIBOLD);
         protocol.setGravity(Gravity.CENTER);
         protocol.setBackground(ui.shape(android.graphics.Color.TRANSPARENT, 4, LINE_STRONG));
         protocol.setPadding(0, ui.dp(5), 0, ui.dp(5));
@@ -69,7 +76,7 @@ final class ProxyManagerPage extends LinearLayout {
 
     private View row(MobileUi ui, ProxyProfile profile, AccountStore accounts, Host host) {
         LinearLayout row = ui.column();
-        row.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(12));
+        row.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
         LinearLayout heading = ui.row();
         TextView protocol = ui.metaStrong(profile.scheme.toUpperCase(java.util.Locale.ROOT), 10, TEXT2);
         protocol.setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)); protocol.setBackground(ui.shape(android.graphics.Color.TRANSPARENT, 4, LINE_STRONG));
@@ -82,7 +89,7 @@ final class ProxyManagerPage extends LinearLayout {
         row.addView(heading, new LayoutParams(-1, -2));
         String address = (profile.host.indexOf(':') >= 0 ? "[" + profile.host + "]" : profile.host) + ":" + profile.port;
         TextView endpoint = ui.single(ui.meta(address, 11, MUTED));
-        ui.block(row, endpoint, 6);
+        ui.block(row, endpoint, 8);
         View divider = new View(getContext()); divider.setBackgroundColor(LINE);
         LayoutParams dividerPosition = new LayoutParams(-1, ui.dp(1)); dividerPosition.topMargin = ui.dp(8); row.addView(divider, dividerPosition);
 

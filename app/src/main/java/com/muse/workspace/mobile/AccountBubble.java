@@ -21,6 +21,7 @@ final class AccountBubble extends FrameLayout {
     private float fraction;
     private float downX, downY, startX, startY;
     private boolean dragging, touching;
+    private boolean studioPlacement;
     private String owner = "";
     private String ownerName = "";
     private AccountFace face;
@@ -72,10 +73,20 @@ final class AccountBubble extends FrameLayout {
     }
 
     void fit(FrameLayout root, int topInset) {
+        fit(root, topInset, root.getHeight() - root.getPaddingBottom(), false);
+    }
+
+    void fit(FrameLayout root, int topInset, int contentBottom, boolean studio) {
+        if (studioPlacement != studio) {
+            studioPlacement = studio;
+            String prefix = studio ? "account-bubble-studio-" : "account-bubble-";
+            edge = Math.max(0, Math.min(3, prefs.getInt(prefix + "edge", prefs.getInt("account-bubble-edge", 1))));
+            fraction = Math.max(0, Math.min(1, prefs.getFloat(prefix + "position", prefs.getFloat("account-bubble-position", .35f))));
+        }
         int size = ui.dp(48), gap = ui.dp(8);
         float left = root.getPaddingLeft() + gap, top = topInset + gap;
         safe.set(left, top, Math.max(left, root.getWidth() - root.getPaddingRight() - size - gap),
-            Math.max(top, root.getHeight() - root.getPaddingBottom() - size - gap));
+            Math.max(top, Math.min(contentBottom, root.getHeight() - root.getPaddingBottom()) - size - gap));
         // IME/rotation changes clamp the presentation, never overwrite the saved full-window position.
         touching = dragging = false;
         setPressed(false);
@@ -94,7 +105,10 @@ final class AccountBubble extends FrameLayout {
         for (int i = 1; i < distances.length; i++) if (distances[i] < distances[edge]) edge = i;
         fraction = edge < 2 ? (y - safe.top) / Math.max(1, safe.height()) : (x - safe.left) / Math.max(1, safe.width());
         fraction = Math.max(0, Math.min(1, fraction));
-        prefs.edit().putInt("account-bubble-edge", edge).putFloat("account-bubble-position", fraction).apply();
+        // A Studio drag has its own memory; temporary composer/IME clamps never rewrite
+        // the user's webpage edge/fraction. Returning to Web restores that saved placement.
+        String prefix = studioPlacement ? "account-bubble-studio-" : "account-bubble-";
+        prefs.edit().putInt(prefix + "edge", edge).putFloat(prefix + "position", fraction).apply();
         place();
     }
 
