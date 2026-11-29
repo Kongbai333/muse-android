@@ -358,7 +358,12 @@ final class AccountDeck extends FrameLayout {
             String percent = !usable ? "不可用" : quota == null ? "待同步" : quota.used() == null ? "不限" : exhausted ? "用完" : Math.round(quota.used()) + "%";
             LinearLayout numbers = ui.column(); numbers.setGravity(Gravity.END);
             percentage = ui.single(out ? ui.meta(percent, 10, tone) : ui.metaStrong(percent, active ? 15 : tiled ? 10.5f : 11.5f, tone));
-            numbers.addView(percentage);
+            if (!active && !tiled && !out) {
+                // Keep glyph overhang inside the view; aligning the text itself to END clips it.
+                percentage.setGravity(Gravity.START);
+                percentage.setMinWidth((int) Math.ceil(percentage.getPaint().measureText(percent)) + ui.dp(1));
+                numbers.addView(percentage, new LayoutParams(-2, -2));
+            } else numbers.addView(percentage);
             String cached = AccountChoices.cachedLabel(quota, now);
             if (tiled && !cached.isEmpty()) ui.block(numbers, ui.meta(cached, 8, MUTED), 1);
             if (!active && !tiled && !out) {

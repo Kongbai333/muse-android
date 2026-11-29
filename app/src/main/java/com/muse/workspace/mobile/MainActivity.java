@@ -544,10 +544,7 @@ public final class MainActivity extends AppCompatActivity implements MuseWeb.Hos
         ImageView image = new ImageView(this); image.setImageResource(icon); image.setColorFilter(INK);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         cell.addView(image, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
-        TextView text = ui.single(ui.text(label, 10.5f, INK, false)); text.setGravity(Gravity.CENTER);
-        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams caption = new LinearLayout.LayoutParams(-1, -2); caption.topMargin = ui.dp(3);
-        cell.addView(text, caption); cell.setContentDescription(label);
+        cell.setContentDescription(label);
         cell.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.setClassName(android.widget.Button.class.getName());

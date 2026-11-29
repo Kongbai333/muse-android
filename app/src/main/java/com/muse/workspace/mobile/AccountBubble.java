@@ -2,12 +2,12 @@ package com.muse.workspace.mobile;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.graphics.RectF;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import static com.muse.workspace.mobile.MobileUi.*;
 
 /** App-local, single touch target. Position is an edge and fraction of the safe area. */
@@ -25,7 +25,6 @@ final class AccountBubble extends FrameLayout {
     private String owner = "";
     private String ownerName = "";
     private AccountFace face;
-    private final TextView status;
 
     AccountBubble(Context context, MobileUi ui, Runnable click, Runnable beforeDrag) {
         super(context);
@@ -36,15 +35,7 @@ final class AccountBubble extends FrameLayout {
         fraction = Math.max(0, Math.min(1, prefs.getFloat("account-bubble-position", .35f)));
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFocusable(true);
-        setElevation(ui.dp(7));
-        ui.touch(this, SURFACE, 99, LINE_STRONG, click);
-        status = ui.meta("待同步", 8, MUTED);
-        status.setGravity(Gravity.CENTER);
-        status.setBackground(ui.shape(SURFACE, 6, LINE));
-        status.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LayoutParams badge = new LayoutParams(-2, ui.dp(14), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        status.setPadding(ui.dp(3), 0, ui.dp(3), 0);
-        addView(status, badge);
+        ui.touch(this, Color.TRANSPARENT, 99, 0, click);
     }
 
     void bind(AccountStore.Account account, boolean usable, QuotaSync quotas, boolean immersive) {
@@ -57,16 +48,12 @@ final class AccountBubble extends FrameLayout {
             ownerName = name;
             face = new AccountFace(getContext(), ui, account, 36, false, usable, quota,
                 account == null ? null : quotas.avatar(id));
-            LayoutParams p = new LayoutParams(ui.dp(36), ui.dp(36), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            p.topMargin = ui.dp(3);
+            LayoutParams p = new LayoutParams(ui.dp(36), ui.dp(36), Gravity.CENTER);
             addView(face, 0, p);
         } else {
             face.setQuota(quota, usable);
             face.setPhoto(account == null ? null : quotas.avatar(id));
         }
-        String cached = AccountChoices.cachedLabel(quota, System.currentTimeMillis());
-        status.setText(account == null ? "账号" : cached.isEmpty() ? AccountChoices.percent(quota) : cached);
-        status.setTextColor(AccountChoices.tone(quota));
         setContentDescription("账号悬浮球，" + (account == null ? "未选择账号" : account.name + "，"
             + (quota == null ? "待同步" : quota.weekly(System.currentTimeMillis())))
             + "，点按快速切号" + (immersive ? "或退出沉浸" : "或进入沉浸") + "，可拖动贴边");
